@@ -31,6 +31,8 @@ const PATHS = {
   mail: "M3 6l9 7 9-7M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z",
   arrow: "M5 12h14m-6-6 6 6-6 6",
   download: "M12 3v12m0 0 5-5m-5 5-5-5M5 21h14",
+  share:
+    "M18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM6 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6Zm12 7a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM8.6 13.6l6.8-4.2M8.6 16.4l6.8 4.2",
 };
 
 export default function Icon({

@@ -1,14 +1,50 @@
 import { useCallback, useEffect, useState } from "react";
+import * as Popover from "@radix-ui/react-popover";
 import { useParams } from "react-router-dom";
 import Icon from "../../components/Icon";
 import ResilientImage from "../../components/ResilientImage";
 import { api } from "../../lib/api";
+import {
+  absoluteExportUrl,
+  exportProviderUrl,
+  exportShareContent,
+} from "../../lib/exportShare";
+
+const EXPORT_OPTIONS = [
+  {
+    id: "download",
+    label: "Download",
+    description: "Save to this device",
+    icon: "download",
+  },
+  {
+    id: "whatsapp",
+    label: "WhatsApp",
+    description: "Send in a chat",
+    icon: "share",
+  },
+  {
+    id: "email",
+    label: "Email",
+    description: "Use your default mail app",
+    icon: "mail",
+  },
+  {
+    id: "outlook",
+    label: "Outlook",
+    description: "Compose in Outlook on the web",
+    icon: "mail",
+  },
+];
 
 export default function Gallery() {
   const { token } = useParams();
   const [data, setData] = useState(null);
-  const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [actionError, setActionError] = useState("");
   const [exportJob, setExportJob] = useState(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [activeExport, setActiveExport] = useState("");
   const [selectedIds, setSelectedIds] = useState(() => new Set());
 
   useEffect(() => {
@@ -17,7 +53,7 @@ export default function Gallery() {
         setData(response.data);
         setSelectedIds(new Set());
       })
-      .catch((requestError) => setError(requestError.message));
+      .catch((requestError) => setLoadError(requestError.message));
   }, [token]);
 
   const pollExport = useCallback(
@@ -39,41 +75,88 @@ export default function Gallery() {
     [token],
   );
 
-  async function downloadSelected() {
+  async function prepareSelectedExport() {
     const selectedPhotos = data.photos.filter((photo) =>
       selectedIds.has(photo.id),
     );
-    if (!selectedPhotos.length) return;
+    if (!selectedPhotos.length) return null;
     if (selectedPhotos.length === 1) {
-      await downloadPhoto(selectedPhotos[0]);
-      return;
-    }
-    try {
-      setError("");
-      const response = await api(`/v2/public/gallery/${token}/exports`, {
+      const response = await api(`/v2/public/gallery/${token}/download-url`, {
         method: "POST",
-        body: JSON.stringify({
-          media_ids: selectedPhotos.map((photo) => photo.id),
-        }),
+        body: JSON.stringify({ media_id: selectedPhotos[0].id }),
       });
-      setExportJob(response.data);
-      const ready = await pollExport(response.data.export_id);
-      window.location.assign(ready.download_url);
+      return {
+        photoCount: 1,
+        url: absoluteExportUrl(response.data.url, window.location.origin),
+      };
+    }
+
+    const response = await api(`/v2/public/gallery/${token}/exports`, {
+      method: "POST",
+      body: JSON.stringify({
+        media_ids: selectedPhotos.map((photo) => photo.id),
+      }),
+    });
+    setExportJob(response.data);
+    const ready = await pollExport(response.data.export_id);
+    return {
+      photoCount: selectedPhotos.length,
+      url: absoluteExportUrl(ready.download_url, window.location.origin),
+    };
+  }
+
+  async function exportSelected(provider) {
+    setExportOpen(false);
+    setActiveExport(provider);
+    setActionError("");
+
+    const providerWindow = ["whatsapp", "outlook"].includes(provider)
+      ? window.open("about:blank", "_blank")
+      : null;
+    if (providerWindow) providerWindow.opener = null;
+
+    try {
+      const prepared = await prepareSelectedExport();
+      if (!prepared) return;
+      if (provider === "download") {
+        window.location.assign(prepared.url);
+        return;
+      }
+
+      const content = exportShareContent({
+        eventName: data.event_name,
+        photoCount: prepared.photoCount,
+        url: prepared.url,
+      });
+      const providerUrl = exportProviderUrl(provider, content);
+
+      if (provider === "email") {
+        window.location.assign(providerUrl);
+      } else if (providerWindow) {
+        providerWindow.location.replace(providerUrl);
+      } else {
+        throw new Error(
+          `Your browser blocked ${provider === "whatsapp" ? "WhatsApp" : "Outlook"}. Allow pop-ups and try again.`,
+        );
+      }
     } catch (requestError) {
-      setError(requestError.message);
+      providerWindow?.close();
+      setActionError(requestError.message);
+    } finally {
+      setActiveExport("");
     }
   }
 
   async function downloadPhoto(photo) {
     try {
-      setError("");
+      setActionError("");
       const response = await api(`/v2/public/gallery/${token}/download-url`, {
         method: "POST",
         body: JSON.stringify({ media_id: photo.id }),
       });
       window.location.assign(response.data.url);
     } catch (requestError) {
-      setError(requestError.message);
+      setActionError(requestError.message);
     }
   }
 
@@ -96,7 +179,9 @@ export default function Gallery() {
     );
   }
 
-  const exportInProgress = ["QUEUED", "PROCESSING"].includes(exportJob?.status);
+  const exportInProgress =
+    Boolean(activeExport) ||
+    ["QUEUED", "PROCESSING"].includes(exportJob?.status);
   const allSelected = Boolean(
     data?.photos.length && selectedIds.size === data.photos.length,
   );
@@ -112,9 +197,9 @@ export default function Gallery() {
           <p>{data ? data.organization_name : "Loading securely…"}</p>
         </div>
       </header>
-      {error ? (
+      {loadError ? (
         <p className="login-error" role="alert">
-          {error}
+          {loadError}
         </p>
       ) : null}
       {data ? (
@@ -145,16 +230,65 @@ export default function Gallery() {
             </div>
             {data.photos.length ? (
               <div className="gallery-actions">
-                <button
-                  className="btn primary"
-                  onClick={downloadSelected}
-                  disabled={!selectedIds.size || exportInProgress}
-                >
-                  <Icon name="download" size={16} />
-                  {exportInProgress
-                    ? "Preparing ZIP…"
-                    : `Download selected (${selectedIds.size})`}
-                </button>
+                <Popover.Root open={exportOpen} onOpenChange={setExportOpen}>
+                  <Popover.Trigger asChild>
+                    <button
+                      type="button"
+                      className="btn primary"
+                      disabled={!selectedIds.size || exportInProgress}
+                      aria-label={`Export ${selectedIds.size} selected photos`}
+                    >
+                      <Icon name="share" size={16} />
+                      {exportInProgress
+                        ? "Preparing export…"
+                        : `Export selected (${selectedIds.size})`}
+                      <Icon name="chevron" size={14} />
+                    </button>
+                  </Popover.Trigger>
+                  <Popover.Portal>
+                    <Popover.Content
+                      className="export-popover"
+                      align="end"
+                      sideOffset={8}
+                      collisionPadding={16}
+                    >
+                      <div className="export-popover-heading">
+                        <strong>Export photos</strong>
+                        <span>Choose where to send your selection</span>
+                      </div>
+                      <div className="export-options">
+                        {EXPORT_OPTIONS.map((option) => (
+                          <button
+                            key={option.id}
+                            type="button"
+                            className="export-option"
+                            onClick={() => exportSelected(option.id)}
+                          >
+                            <span
+                              className={`export-option-icon ${option.id}`}
+                              aria-hidden="true"
+                            >
+                              <Icon name={option.icon} size={18} />
+                            </span>
+                            <span>
+                              <strong>{option.label}</strong>
+                              <small>{option.description}</small>
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                      <p className="export-expiry-note">
+                        Shared links are temporary and expire automatically.
+                      </p>
+                      <Popover.Arrow className="export-popover-arrow" />
+                    </Popover.Content>
+                  </Popover.Portal>
+                </Popover.Root>
+                {actionError ? (
+                  <span className="gallery-action-error" role="alert">
+                    {actionError}
+                  </span>
+                ) : null}
               </div>
             ) : null}
           </div>

@@ -2071,6 +2071,111 @@ tbody tr:hover {
 .gallery-actions .primary {
   color: #fff;
 }
+.gallery-actions {
+  justify-content: flex-end;
+}
+.gallery-action-error {
+  flex-basis: 100%;
+  max-width: 360px;
+  color: var(--danger);
+  font-size: 11px;
+  text-align: right;
+}
+.export-popover {
+  z-index: 60;
+  width: min(330px, calc(100vw - 32px));
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}
+.export-popover:focus {
+  outline: none;
+}
+.export-popover-heading {
+  display: grid;
+  gap: 2px;
+  padding: 2px 2px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.export-popover-heading strong {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+}
+.export-popover-heading span,
+.export-expiry-note {
+  color: var(--muted);
+  font-size: 11px;
+}
+.export-options {
+  display: grid;
+  gap: 4px;
+  padding: 8px 0;
+}
+.export-option {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 9px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  transition:
+    background 0.12s ease,
+    transform 0.12s ease;
+}
+.export-option:hover {
+  background: var(--surface-muted);
+  transform: translateX(2px);
+}
+.export-option:active {
+  transform: scale(0.98);
+}
+.export-option:focus-visible {
+  outline: 2px solid var(--violet-500);
+  outline-offset: 1px;
+}
+.export-option > span:last-child {
+  display: grid;
+  gap: 1px;
+}
+.export-option strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+.export-option small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.export-option-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--surface-muted);
+  color: var(--violet-600);
+}
+.export-option-icon.whatsapp {
+  color: #128c4a;
+}
+.export-option-icon.outlook {
+  color: #1266b5;
+}
+.export-expiry-note {
+  margin: 0;
+  padding: 10px 2px 2px;
+  border-top: 1px solid var(--border);
+}
+.export-popover-arrow {
+  fill: var(--surface);
+}
 .photo-gallery {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));

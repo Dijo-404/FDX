@@ -5,7 +5,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = ROOT / "aws_autoscaling_cost_report_inr.xlsx"
+OUTPUT = ROOT / "docs" / "reports" / "aws-autoscaling" / "aws_autoscaling_cost_report_inr.xlsx"
 
 NAVY = "17365D"
 BLUE = "2F75B5"
@@ -32,6 +32,7 @@ def indian_currency(value):
 
 
 def make_report():
+    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     wb = Workbook()
     ws = wb.active
     ws.title = "AWS Cost Estimate"

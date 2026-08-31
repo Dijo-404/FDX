@@ -12,9 +12,10 @@ from openpyxl.worksheet.datavalidation import DataValidation
 
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "aws_autoscaling_cost_report.xlsx"
-GOOGLE_OUT = ROOT / "aws_autoscaling_cost_report_google_sheets.xlsx"
-GOOGLE_STATIC_OUT = ROOT / "aws_autoscaling_cost_report_google_sheets_static.xlsx"
+REPORTS_DIR = ROOT / "docs" / "reports" / "aws-autoscaling"
+OUT = REPORTS_DIR / "aws_autoscaling_cost_report.xlsx"
+GOOGLE_OUT = REPORTS_DIR / "aws_autoscaling_cost_report_google_sheets.xlsx"
+GOOGLE_STATIC_OUT = REPORTS_DIR / "aws_autoscaling_cost_report_google_sheets_static.xlsx"
 
 
 NAVY = "17365D"
@@ -266,6 +267,7 @@ def make_google_sheets_copy(source, target, static=False):
 
 
 def make_workbook():
+    REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     wb = Workbook()
     readme = wb.active
     readme.title = "Read me"

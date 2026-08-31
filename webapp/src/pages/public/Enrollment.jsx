@@ -3,6 +3,10 @@ import { useParams } from "react-router-dom";
 import Icon from "../../components/Icon";
 import ResilientImage from "../../components/ResilientImage";
 import { api, directUpload } from "../../lib/api";
+import {
+  optimizeImageOffMainThread,
+  SELFIE_OPTIONS,
+} from "../../lib/imageOptimization";
 
 async function sha256(file) {
   const digest = await crypto.subtle.digest(
@@ -91,6 +95,8 @@ export default function Enrollment() {
     const consentBody = new FormData();
     consentBody.append("accepted", "true");
     try {
+      const prepared = await optimizeImageOffMainThread(image, SELFIE_OPTIONS);
+      const uploadImage = prepared.file;
       await api(`/v2/public/enrollment/${token}/consent`, {
         method: "POST",
         body: consentBody,
@@ -98,13 +104,17 @@ export default function Enrollment() {
       const upload = await api(`/v2/public/enrollment/${token}/upload-url`, {
         method: "POST",
         body: JSON.stringify({
-          filename: image.name,
-          content_type: image.type,
-          size_bytes: image.size,
-          sha256: await sha256(image),
+          filename: uploadImage.name,
+          content_type: uploadImage.type,
+          size_bytes: uploadImage.size,
+          sha256: await sha256(uploadImage),
         }),
       });
-      await directUpload(upload.data.upload_url, image, upload.data.headers);
+      await directUpload(
+        upload.data.upload_url,
+        uploadImage,
+        upload.data.headers,
+      );
       const completed = await api(`/v2/public/enrollment/${token}/complete`, {
         method: "POST",
       });

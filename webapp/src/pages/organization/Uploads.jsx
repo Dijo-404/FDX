@@ -11,6 +11,11 @@ const size = (value) =>
     ? `${(value / 1024 ** 3).toFixed(2)} GB`
     : `${(value / 1024 ** 2).toFixed(1)} MB`;
 
+const savedSize = (value) =>
+  value >= 1024 ** 2
+    ? `${(value / 1024 ** 2).toFixed(1)} MB`
+    : `${Math.round(value / 1024)} KB`;
+
 const supportedImage = (file) => /\.(jpe?g|png|webp)$/i.test(file.name);
 const supportedBatchFile = (file) =>
   supportedImage(file) || /\.zip$/i.test(file.name);
@@ -35,7 +40,7 @@ export default function Uploads() {
     try {
       const result = await uploadPhotos(selected, files, setProgress);
       setStatus(
-        `${result.uploaded.length} photos stored · ${result.jobsPublished} processing jobs created · ${result.skipped.length} skipped`,
+        `${result.uploaded.length} photos stored · ${result.jobsPublished} processing jobs created · ${result.skipped.length} skipped${result.optimization?.bytesSaved ? ` · ${savedSize(result.optimization.bytesSaved)} saved client-side` : ""}`,
       );
       setFiles([]);
       setSelectionNotice("");
@@ -86,7 +91,8 @@ export default function Uploads() {
             <div>
               <h3>Upload event photos</h3>
               <p>
-                Checksums prevent duplicates and quota is enforced server-side.
+                Photos are right-sized for face detection before upload;
+                checksums and quota are enforced on the resulting files.
               </p>
             </div>
           </div>
@@ -180,8 +186,8 @@ export default function Uploads() {
           </div>
           <div>
             <span className="step-number">02</span>
-            <h3>Store originals</h3>
-            <p>Local storage in development or AWS S3 in production.</p>
+            <h3>Store optimized photos</h3>
+            <p>Color images, up to 1920px, are stored locally or in AWS S3.</p>
           </div>
           <div>
             <span className="step-number">03</span>

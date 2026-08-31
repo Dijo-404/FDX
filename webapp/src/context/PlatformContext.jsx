@@ -8,6 +8,10 @@ import {
   useState,
 } from "react";
 import { api, directUpload, directUploadPart } from "../lib/api";
+import {
+  EVENT_PHOTO_OPTIONS,
+  optimizeImagesForFaceDetection,
+} from "../lib/imageOptimization";
 import { useAuth } from "./AuthContext";
 
 const PlatformContext = createContext(null);
@@ -275,45 +279,87 @@ export function PlatformProvider({ children }) {
         return response.data;
       },
       uploadPhotos: async (eventId, files, onProgress = () => {}) => {
-        if (files.some((file) => file.name.toLowerCase().endsWith(".zip"))) {
+        const imageFiles = files.filter(
+          (file) => !file.name.toLowerCase().endsWith(".zip"),
+        );
+        const archives = files.filter((file) =>
+          file.name.toLowerCase().endsWith(".zip"),
+        );
+        let optimized = {
+          files: imageFiles,
+          originalBytes: imageFiles.reduce((sum, file) => sum + file.size, 0),
+          outputBytes: imageFiles.reduce((sum, file) => sum + file.size, 0),
+          optimizedCount: 0,
+        };
+        if (imageFiles.length) {
+          onProgress({
+            phase: "optimizing",
+            completed: 0,
+            total: imageFiles.length,
+            percent: 0,
+            message: `Right-sizing ${imageFiles.length} ${imageFiles.length === 1 ? "photo" : "photos"} for face detection…`,
+          });
+          optimized = await optimizeImagesForFaceDetection(imageFiles, {
+            ...EVENT_PHOTO_OPTIONS,
+            onItem: ({ completed, total }) =>
+              onProgress({
+                phase: "optimizing",
+                completed,
+                total,
+                percent: Math.round((completed / total) * 15),
+                message: `Right-sizing photos (${completed}/${total})…`,
+              }),
+          });
+        }
+        const uploadFiles = [...optimized.files, ...archives];
+        const optimization = {
+          optimizedCount: optimized.optimizedCount,
+          bytesSaved: Math.max(
+            0,
+            optimized.originalBytes - optimized.outputBytes,
+          ),
+        };
+
+        if (archives.length) {
           onProgress({
             phase: "uploading",
             completed: 0,
-            total: files.length,
+            total: uploadFiles.length,
             percent: 10,
             message: "Uploading archive…",
           });
           const body = new FormData();
           body.append("event_id", eventId);
-          files.forEach((file) => body.append("files", file));
+          uploadFiles.forEach((file) => body.append("files", file));
           const result = await mutate("/organization/photos", {
             method: "POST",
             body,
           });
           onProgress({
             phase: "complete",
-            completed: files.length,
-            total: files.length,
+            completed: uploadFiles.length,
+            total: uploadFiles.length,
             percent: 100,
             message: "Upload complete",
           });
-          return result;
+          return { ...result, optimization };
         }
         let prepared = 0;
         onProgress({
           phase: "preparing",
           completed: 0,
-          total: files.length,
+          total: uploadFiles.length,
           percent: 0,
-          message: `Preparing ${files.length} ${files.length === 1 ? "photo" : "photos"}…`,
+          message: `Preparing ${uploadFiles.length} ${uploadFiles.length === 1 ? "photo" : "photos"}…`,
         });
-        const manifest = await Promise.all(
-          files.map(async (file) => {
+        const manifest = new Array(uploadFiles.length);
+        await runBounded(
+          uploadFiles.map((file, index) => async () => {
             const contentType = imageContentType(file);
             if (!contentType) {
               throw new Error(`${file.name} is not a supported image file`);
             }
-            const item = {
+            manifest[index] = {
               filename: file.webkitRelativePath || file.name,
               content_type: contentType,
               size_bytes: file.size,
@@ -323,32 +369,35 @@ export function PlatformProvider({ children }) {
             onProgress({
               phase: "preparing",
               completed: prepared,
-              total: files.length,
-              percent: Math.round((prepared / files.length) * 20),
-              message: `Preparing photos (${prepared}/${files.length})…`,
+              total: uploadFiles.length,
+              percent: 15 + Math.round((prepared / uploadFiles.length) * 10),
+              message: `Preparing photos (${prepared}/${uploadFiles.length})…`,
             });
-            return item;
           }),
+          4,
         );
         onProgress({
           phase: "reserving",
           completed: 0,
-          total: files.length,
+          total: uploadFiles.length,
           percent: 22,
           message: "Reserving storage…",
         });
         const reservation = await api(`/v2/events/${eventId}/upload-batches`, {
           method: "POST",
           body: JSON.stringify({
-            expected_files: files.length,
-            reserved_bytes: files.reduce((sum, file) => sum + file.size, 0),
+            expected_files: uploadFiles.length,
+            reserved_bytes: uploadFiles.reduce(
+              (sum, file) => sum + file.size,
+              0,
+            ),
           }),
         });
         const batchId = reservation.data.id;
         try {
           let uploaded = 0;
-          for (let offset = 0; offset < files.length; offset += 500) {
-            const chunkFiles = files.slice(offset, offset + 500);
+          for (let offset = 0; offset < uploadFiles.length; offset += 500) {
+            const chunkFiles = uploadFiles.slice(offset, offset + 500);
             const presigned = await api(
               `/v2/events/${eventId}/upload-batches/${batchId}/presign`,
               {
@@ -361,9 +410,9 @@ export function PlatformProvider({ children }) {
             onProgress({
               phase: "uploading",
               completed: uploaded,
-              total: files.length,
-              percent: 25 + Math.round((uploaded / files.length) * 65),
-              message: `Uploading photos (${uploaded}/${files.length})…`,
+              total: uploadFiles.length,
+              percent: 25 + Math.round((uploaded / uploadFiles.length) * 65),
+              message: `Uploading photos (${uploaded}/${uploadFiles.length})…`,
             });
             await runBounded(
               presigned.data.files.map((target, index) => async () => {
@@ -372,17 +421,18 @@ export function PlatformProvider({ children }) {
                 onProgress({
                   phase: "uploading",
                   completed: uploaded,
-                  total: files.length,
-                  percent: 25 + Math.round((uploaded / files.length) * 65),
-                  message: `Uploading photos (${uploaded}/${files.length})…`,
+                  total: uploadFiles.length,
+                  percent:
+                    25 + Math.round((uploaded / uploadFiles.length) * 65),
+                  message: `Uploading photos (${uploaded}/${uploadFiles.length})…`,
                 });
               }),
             );
           }
           onProgress({
             phase: "finalizing",
-            completed: files.length,
-            total: files.length,
+            completed: uploadFiles.length,
+            total: uploadFiles.length,
             percent: 94,
             message: "Verifying uploads and creating processing jobs…",
           });
@@ -396,8 +446,8 @@ export function PlatformProvider({ children }) {
           await refresh();
           onProgress({
             phase: "complete",
-            completed: files.length,
-            total: files.length,
+            completed: uploadFiles.length,
+            total: uploadFiles.length,
             percent: 100,
             message: "Upload complete",
           });
@@ -405,6 +455,7 @@ export function PlatformProvider({ children }) {
             uploaded: completed.data.jobs,
             jobsPublished: completed.data.jobs.length,
             skipped: [],
+            optimization,
           };
         } catch (uploadError) {
           // Release the reservation and remove partial objects when a batch

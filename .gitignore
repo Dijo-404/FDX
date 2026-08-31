@@ -3,6 +3,7 @@
 .venv/
 .env
 .env.production
+.vaultx/
 data/
 webapp/node_modules/
 webapp/dist/

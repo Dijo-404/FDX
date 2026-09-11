@@ -1,13 +1,13 @@
 .dropzone-block {
   display: grid;
-  gap: 10px;
+  gap: var(--space-sm);
 }
 
 .dropzone-area {
   display: grid;
   justify-items: center;
-  gap: 8px;
-  padding: 32px 18px;
+  gap: var(--space-sm);
+  padding: var(--space-xxl) var(--space-lg);
   border: 1.5px dashed var(--border);
   border-radius: var(--radius-md);
   background: var(--surface-muted);
@@ -39,20 +39,20 @@
 }
 
 .dropzone-area span {
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .dropzone-actions {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  margin-top: 8px;
+  gap: var(--space-sm);
+  margin-top: var(--space-sm);
 }
 
 .dropzone-action {
   min-height: 34px;
-  padding: 7px 13px;
+  padding: var(--space-sm) var(--space-md);
   border: 1px solid var(--border-input);
   border-radius: var(--radius-md);
   background: var(--surface);
@@ -80,7 +80,7 @@
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 6px;
+  gap: var(--space-xs);
   max-height: 140px;
   overflow-y: auto;
 }
@@ -89,7 +89,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
+  padding: var(--space-sm) var(--space-md);
   border-radius: var(--radius-sm);
   background: var(--surface-muted);
   font-size: 12px;

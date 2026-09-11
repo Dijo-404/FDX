@@ -1,3 +1,5 @@
+import { formatDateTime } from "../../lib/formatDate";
+import PaginatedRegion from "../../components/PaginatedRegion";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import Select from "../../components/Select";
@@ -9,7 +11,7 @@ import Icon from "../../components/Icon";
 import StatCard from "../../components/StatCard";
 import { usePlatform } from "../../context/PlatformContext";
 import { useAuth } from "../../context/AuthContext";
-import useInfiniteScroll from "../../hooks/useInfiniteScroll";
+import usePagination from "../../hooks/usePagination";
 import EmailOutbox from "./EmailOutbox";
 
 export default function Deliveries() {
@@ -26,7 +28,7 @@ export default function Deliveries() {
   const [selected, setSelected] = useState(null);
   const [notice, setNotice] = useState("");
   const stats = deliveryStats ?? {};
-  const deliveriesTable = useInfiniteScroll(deliveries, "Gallery deliveries");
+  const deliveriesTable = usePagination(deliveries, "Gallery deliveries");
   async function send(row) {
     await action.run(async () => {
       await sendDelivery(row.participantId);
@@ -41,7 +43,7 @@ export default function Deliveries() {
       <div className="page-head">
         <div>
           <p className="eyebrow">Private galleries</p>
-          <h2>Deliveries & email</h2>
+          <h1>Deliveries & email</h1>
           <p>
             Send private galleries and monitor their email delivery in one
             place.
@@ -58,8 +60,9 @@ export default function Deliveries() {
         <>
           <div className="toolbar">
             <div className="field">
-              <label>Event email approval</label>
+              <label htmlFor="deliveries-select-1">Event email approval</label>
               <Select
+                id="deliveries-select-1"
                 ariaLabel="Event email approval"
                 value={selectedEvent.id}
                 onValueChange={setDeliveryEventId}
@@ -103,16 +106,13 @@ export default function Deliveries() {
           hint="Event retention enforced"
         />
       </div>
-      <div
-        className="card table-wrap infinite-scroll"
-        {...deliveriesTable.scrollProps}
-      >
+      <PaginatedRegion className="card table-wrap" pagination={deliveriesTable}>
         <table>
           <thead>
             <tr>
               <th>Participant</th>
               <th>Event</th>
-              <th>Photos</th>
+              <th className="numeric">Photos</th>
               <th>Gallery expiry</th>
               <th>Status</th>
               <th>Sent</th>
@@ -124,7 +124,7 @@ export default function Deliveries() {
               <tr key={row.id}>
                 <td>{row.participant}</td>
                 <td>{row.event}</td>
-                <td>{row.photos}</td>
+                <td className="numeric">{row.photos}</td>
                 <td>
                   {row.expires
                     ? new Date(row.expires).toLocaleDateString()
@@ -133,9 +133,7 @@ export default function Deliveries() {
                 <td>
                   <Badge status={row.status} />
                 </td>
-                <td>
-                  {row.sentAt ? new Date(row.sentAt).toLocaleString() : "—"}
-                </td>
+                <td>{row.sentAt ? formatDateTime(row.sentAt) : "—"}</td>
                 <td>
                   {["ready", "failed"].includes(row.status) &&
                   user?.role === "org_admin" ? (
@@ -178,7 +176,7 @@ export default function Deliveries() {
             <Link to="/organization/events">View events</Link>
           </p>
         ) : null}
-      </div>
+      </PaginatedRegion>
       {user?.role === "org_admin" ? <EmailOutbox embedded /> : null}
       <ConfirmAction
         open={Boolean(selected)}

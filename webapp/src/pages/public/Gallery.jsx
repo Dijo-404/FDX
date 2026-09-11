@@ -211,7 +211,7 @@ export default function Gallery() {
   const someSelected = selectedIds.size > 0 && !allSelected;
 
   return (
-    <div className="gallery-page">
+    <main className="gallery-page">
       <header className="gallery-header">
         <span className="login-mark">FDX</span>
         <div>
@@ -222,9 +222,7 @@ export default function Gallery() {
       </header>
       {!data && !loadError ? <PageState loading /> : null}
       {loadError ? (
-        <p className="login-error" role="alert">
-          {loadError}
-        </p>
+        <PageState error={loadError} onRetry={() => window.location.reload()} />
       ) : null}
       {data ? (
         <>
@@ -359,6 +357,6 @@ export default function Gallery() {
           ) : null}
         </>
       ) : null}
-    </div>
+    </main>
   );
 }

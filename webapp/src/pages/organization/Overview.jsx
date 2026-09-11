@@ -12,11 +12,11 @@ export default function OrganizationOverview() {
   const events = dashboard?.events ?? [];
   const stats = dashboard?.stats;
   return (
-    <div className="page dashboard-page">
+    <div className="page dashboard-page organization-dashboard">
       <div className="page-head">
         <div>
           <p className="eyebrow">Organization overview</p>
-          <h2>Welcome back, {user?.name?.split(" ")[0]}</h2>
+          <h1>Welcome back, {user?.name?.split(" ")[0]}</h1>
           <p>
             {org?.name ?? user?.organizationName} · Live event photo operations.
           </p>

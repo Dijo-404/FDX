@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import PageState from "./PageState";
+import useAsyncAction from "../hooks/useAsyncAction";
 import { usePlatform } from "../context/PlatformContext";
 import * as Popover from "@radix-ui/react-popover";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
@@ -64,6 +65,8 @@ export default function DashboardShell({ navItems, roleLabel, title }) {
   const { loading, error, refresh, lastUpdated, hasLoaded } = usePlatform();
   const { pathname } = useLocation();
   const navigate = useNavigate();
+  const refreshAction = useAsyncAction();
+  const logoutAction = useAsyncAction();
   const [navOpen, setNavOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const mobileNavTrigger = useRef(null);
@@ -129,8 +132,10 @@ export default function DashboardShell({ navItems, roleLabel, title }) {
   }, []);
 
   async function signOut() {
-    await logout();
-    navigate("/login", { replace: true });
+    await logoutAction.run(async () => {
+      await logout();
+      navigate("/login", { replace: true });
+    });
   }
 
   const sidebar = (
@@ -166,6 +171,7 @@ export default function DashboardShell({ navItems, roleLabel, title }) {
         type="button"
         className="shell-logout"
         aria-label="Log out"
+        disabled={logoutAction.pending}
         onClick={signOut}
       >
         <Icon name="logout" size={17} />
@@ -220,7 +226,7 @@ export default function DashboardShell({ navItems, roleLabel, title }) {
             <Icon name={navOpen ? "close" : "menu"} size={20} />
           </button>
           <div>
-            <h1>{title}</h1>
+            <p className="shell-title">{title}</p>
             <p>
               {user?.organizationName ?? "Platform operations and governance"}
             </p>
@@ -231,8 +237,10 @@ export default function DashboardShell({ navItems, roleLabel, title }) {
               type="button"
               className="btn ghost small workspace-refresh"
               aria-label="Refresh workspace"
-              onClick={() => refresh({ background: true })}
-              disabled={loading}
+              onClick={() =>
+                refreshAction.run(() => refresh({ background: true }))
+              }
+              disabled={loading || refreshAction.pending}
               title={
                 lastUpdated
                   ? `Updated ${lastUpdated.toLocaleTimeString()}`
@@ -240,7 +248,7 @@ export default function DashboardShell({ navItems, roleLabel, title }) {
               }
             >
               <Icon name="processing" size={15} />
-              <span>Refresh</span>
+              <span>{refreshAction.pending ? "Refreshing…" : "Refresh"}</span>
             </button>
             <Popover.Root
               open={accountOpen}
@@ -294,10 +302,11 @@ export default function DashboardShell({ navItems, roleLabel, title }) {
                   <button
                     type="button"
                     className="account-signout"
+                    disabled={logoutAction.pending}
                     onClick={signOut}
                   >
                     <Icon name="logout" size={16} />
-                    Sign out
+                    {logoutAction.pending ? "Signing out…" : "Sign out"}
                   </button>
                   <Popover.Arrow className="account-popover-arrow" />
                 </Popover.Content>

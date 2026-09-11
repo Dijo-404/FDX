@@ -1,3 +1,7 @@
+import SearchField from "../../components/SearchField";
+import PaginatedRegion from "../../components/PaginatedRegion";
+import usePagination from "../../hooks/usePagination";
+import useListQuery from "../../hooks/useListQuery";
 import { localDate } from "../../lib/eventDates";
 import useAsyncAction from "../../hooks/useAsyncAction";
 import { useState } from "react";
@@ -19,6 +23,13 @@ const emptyForm = () => ({
 export default function CollaboratorEvents() {
   const action = useAsyncAction();
   const { organizations, events, addCollaboratorEvent } = usePlatform();
+  const [query, setQuery] = useListQuery("search");
+  const visible = events.filter((item) =>
+    `${item.name} ${item.organization ?? ""} ${item.location ?? ""}`
+      .toLowerCase()
+      .includes(query.toLowerCase()),
+  );
+  const collection = usePagination(visible, "collaborator events");
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [notice, setNotice] = useState("");
@@ -43,7 +54,7 @@ export default function CollaboratorEvents() {
       <div className="page-head">
         <div>
           <p className="eyebrow">Metadata only</p>
-          <h2>Events</h2>
+          <h1>Events</h1>
           <p>
             Create event records without access to participant or media data.
           </p>
@@ -64,6 +75,14 @@ export default function CollaboratorEvents() {
         </div>
       ) : null}
 
+      <div className="toolbar">
+        <SearchField
+          label="Search events"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search events"
+        />
+      </div>
       <section className="card section">
         <div className="section-head">
           <div>
@@ -73,7 +92,7 @@ export default function CollaboratorEvents() {
             </p>
           </div>
         </div>
-        <div className="table-wrap">
+        <PaginatedRegion pagination={collection}>
           <table>
             <thead>
               <tr>
@@ -84,7 +103,7 @@ export default function CollaboratorEvents() {
               </tr>
             </thead>
             <tbody>
-              {events.map((item) => (
+              {collection.rows.map((item) => (
                 <tr key={item.id}>
                   <td>{item.name}</td>
                   <td>{item.organization}</td>
@@ -99,7 +118,7 @@ export default function CollaboratorEvents() {
           {!events.length ? (
             <p className="empty-note">Create your first event.</p>
           ) : null}
-        </div>
+        </PaginatedRegion>
       </section>
 
       <Modal
@@ -125,7 +144,7 @@ export default function CollaboratorEvents() {
               disabled={action.pending}
               form="collaborator-event-form"
             >
-              Create event
+              {action.pending ? "Creating…" : "Create event"}
             </button>
           </>
         }
@@ -141,8 +160,9 @@ export default function CollaboratorEvents() {
           onSubmit={submit}
         >
           <div className="field full">
-            <label>Organization</label>
+            <label htmlFor="events-select-1">Organization</label>
             <Select
+              id="events-select-1"
               value={selectedOrganizationId}
               onValueChange={(value) =>
                 setForm({ ...form, organizationId: value })

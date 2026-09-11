@@ -132,3 +132,75 @@ test("simultaneous expired requests share one session refresh", async (context) 
   assert.equal(refreshCalls, 1);
   assert.equal(refreshedEvents, 1);
 });
+
+test("network failures are actionable and do not expose fetch internals", async (context) => {
+  context.mock.method(globalThis, "fetch", async () => {
+    throw new TypeError("Failed to fetch");
+  });
+  await assert.rejects(
+    api("/v2/public/gallery/test"),
+    /Check your connection and try again/,
+  );
+});
+
+test("server errors and malformed payloads never expose stack traces or HTML", async (context) => {
+  context.mock.method(globalThis, "fetch", async () =>
+    Response.json(
+      { error: { message: "Traceback: SELECT secret FROM users" } },
+      { status: 500 },
+    ),
+  );
+  await assert.rejects(
+    api("/v2/public/gallery/test"),
+    /temporarily unavailable/,
+  );
+  context.mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      new Response("<html>proxy error</html>", {
+        status: 502,
+        headers: { "content-type": "application/json" },
+      }),
+  );
+  await assert.rejects(
+    api("/v2/public/gallery/test"),
+    /temporarily unavailable/,
+  );
+});
+
+test("public password recovery does not refresh or attach an existing session", async (context) => {
+  storeSession({ token: "private-admin-token", user: { id: "admin" } });
+  let calls = 0;
+  context.mock.method(globalThis, "fetch", async (path, options) => {
+    calls++;
+    assert.equal(options.headers.has("Authorization"), false);
+    return Response.json({ detail: "Invalid invitation" }, { status: 401 });
+  });
+  await assert.rejects(
+    api("/v2/auth/invitations/expired/accept", {
+      method: "POST",
+      body: JSON.stringify({ password: "example-password" }),
+    }),
+    /Invalid invitation/,
+  );
+  assert.equal(calls, 1);
+});
+
+test("a stalled request times out with a retry message", async (context) => {
+  const { fetchWithTimeout } = await import("./api.js");
+  context.mock.method(
+    globalThis,
+    "fetch",
+    async (_, options) =>
+      new Promise((_, reject) =>
+        options.signal.addEventListener("abort", () =>
+          reject(new DOMException("Aborted", "AbortError")),
+        ),
+      ),
+  );
+  await assert.rejects(
+    fetchWithTimeout("/example", { timeoutMs: 5 }),
+    /took too long/,
+  );
+});

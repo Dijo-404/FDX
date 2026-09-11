@@ -1,17 +1,21 @@
+import { formatDateTime } from "../../lib/formatDate";
+import SearchField from "../../components/SearchField";
+import useListQuery from "../../hooks/useListQuery";
+import PaginatedRegion from "../../components/PaginatedRegion";
 import useAsyncAction from "../../hooks/useAsyncAction";
 import { useMemo, useState } from "react";
 import Badge from "../../components/Badge";
 import Icon from "../../components/Icon";
 import Modal from "../../components/Modal";
 import { usePlatform } from "../../context/PlatformContext";
-import useInfiniteScroll from "../../hooks/useInfiniteScroll";
+import usePagination from "../../hooks/usePagination";
 
 export default function Team() {
   const action = useAsyncAction();
   const { team, inviteStaff } = usePlatform();
   const [open, setOpen] = useState(false);
   const [notice, setNotice] = useState("");
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useListQuery("search", "");
   const [form, setForm] = useState({ name: "", email: "" });
   const visible = useMemo(
     () =>
@@ -22,7 +26,7 @@ export default function Team() {
       ),
     [query, team],
   );
-  const teamTable = useInfiniteScroll(visible, "Team member records");
+  const teamTable = usePagination(visible, "Team member records");
   async function submit(event) {
     event.preventDefault();
     await action.run(async () => {
@@ -41,7 +45,7 @@ export default function Team() {
       <div className="page-head">
         <div>
           <p className="eyebrow">Access management</p>
-          <h2>Team</h2>
+          <h1>Team</h1>
           <p>
             Invite operational staff without granting policy, approval, or
             delivery permissions.
@@ -52,30 +56,23 @@ export default function Team() {
         </button>
       </div>
       {notice ? (
-        <div className="notice success">
+        <div className="notice success" role="status">
           <Icon name="check" size={16} />
           {notice}
         </div>
       ) : null}
       <div className="toolbar">
-        <div className="toolbar-search">
-          <Icon name="search" size={15} />
-          <input
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              teamTable.reset();
-            }}
-            aria-label="Search team"
-            placeholder="Search team"
-          />
-        </div>
+        <SearchField
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+          }}
+          label="Search team"
+          placeholder="Search team"
+        />
         <span className="result-count">{visible.length} members</span>
       </div>
-      <div
-        className="card table-wrap infinite-scroll"
-        {...teamTable.scrollProps}
-      >
+      <PaginatedRegion className="card table-wrap" pagination={teamTable}>
         <table>
           <thead>
             <tr>
@@ -114,15 +111,13 @@ export default function Team() {
                   <Badge status={member.invite} />
                 </td>
                 <td>
-                  {member.lastActive
-                    ? new Date(member.lastActive).toLocaleString()
-                    : "—"}
+                  {member.lastActive ? formatDateTime(member.lastActive) : "—"}
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-      </div>
+      </PaginatedRegion>
       <Modal
         open={open}
         busy={action.pending}
@@ -146,7 +141,7 @@ export default function Team() {
               disabled={action.pending}
               form="staff-form"
             >
-              Send invitation
+              {action.pending ? "Sending…" : "Send invitation"}
             </button>
           </>
         }

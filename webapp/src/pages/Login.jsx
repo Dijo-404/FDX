@@ -1,17 +1,26 @@
+import PasswordInput from "../components/PasswordInput";
+import PageState from "../components/PageState";
+import useAsyncAction from "../hooks/useAsyncAction";
 import { useState } from "react";
-import { Link, Navigate, useNavigate } from "react-router-dom";
+import { Link, Navigate, useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import "./Login.css";
 
 export default function Login() {
   const { login, isAuthenticated, loading, user } = useAuth();
   const navigate = useNavigate();
+  const { state } = useLocation();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+  const action = useAsyncAction();
+  const { error, pending: submitting } = action;
 
-  if (loading) return null;
+  if (loading)
+    return (
+      <main className="public-shell">
+        <PageState loading title="Checking your session…" />
+      </main>
+    );
 
   if (isAuthenticated) {
     const home =
@@ -25,9 +34,7 @@ export default function Login() {
 
   async function handleSubmit(event) {
     event.preventDefault();
-    setError("");
-    setSubmitting(true);
-    try {
+    await action.run(async () => {
       const { user: loggedInUser } = await login(email, password);
       const home =
         loggedInUser.role === "super_admin"
@@ -36,15 +43,11 @@ export default function Login() {
             ? "/collaborator"
             : "/organization";
       navigate(home, { replace: true });
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setSubmitting(false);
-    }
+    });
   }
 
   return (
-    <div className="login-shell">
+    <main className="login-shell">
       <div className="login-panel">
         <div className="login-brand">
           <div className="login-logo">
@@ -59,6 +62,11 @@ export default function Login() {
             One secure login for FDX and organization administrators.
           </p>
 
+          {state?.message && (
+            <p className="notice success" role="status">
+              {state.message}
+            </p>
+          )}
           <div className="field">
             <label htmlFor="email">Email</label>
             <input
@@ -74,9 +82,9 @@ export default function Login() {
 
           <div className="field">
             <label htmlFor="password">Password</label>
-            <input
+            <PasswordInput
               id="password"
-              type="password"
+
               autoComplete="current-password"
               placeholder="••••••••"
               value={password}
@@ -104,6 +112,6 @@ export default function Login() {
           </Link>
         </form>
       </div>
-    </div>
+    </main>
   );
 }

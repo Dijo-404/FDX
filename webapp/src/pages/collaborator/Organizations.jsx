@@ -1,3 +1,7 @@
+import SearchField from "../../components/SearchField";
+import PaginatedRegion from "../../components/PaginatedRegion";
+import usePagination from "../../hooks/usePagination";
+import useListQuery from "../../hooks/useListQuery";
 import useAsyncAction from "../../hooks/useAsyncAction";
 import { useState } from "react";
 import Badge from "../../components/Badge";
@@ -17,6 +21,13 @@ const emptyForm = () => ({
 export default function CollaboratorOrganizations() {
   const action = useAsyncAction();
   const { organizations, addOrganization } = usePlatform();
+  const [query, setQuery] = useListQuery("search");
+  const visible = organizations.filter((item) =>
+    `${item.name} ${item.organization ?? ""} ${item.location ?? ""}`
+      .toLowerCase()
+      .includes(query.toLowerCase()),
+  );
+  const collection = usePagination(visible, "collaborator organizations");
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [notice, setNotice] = useState("");
@@ -36,7 +47,7 @@ export default function CollaboratorOrganizations() {
       <div className="page-head">
         <div>
           <p className="eyebrow">Collaborator workspace</p>
-          <h2>Organizations</h2>
+          <h1>Organizations</h1>
           <p>Create an organization without access to its private data.</p>
         </div>
         <button className="btn primary" onClick={() => setOpen(true)}>
@@ -51,6 +62,14 @@ export default function CollaboratorOrganizations() {
         </div>
       ) : null}
 
+      <div className="toolbar">
+        <SearchField
+          label="Search organizations"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search organizations"
+        />
+      </div>
       <section className="card section">
         <div className="section-head">
           <div>
@@ -58,7 +77,7 @@ export default function CollaboratorOrganizations() {
             <p>Only organization names and account state are visible.</p>
           </div>
         </div>
-        <div className="table-wrap">
+        <PaginatedRegion pagination={collection}>
           <table>
             <thead>
               <tr>
@@ -68,7 +87,7 @@ export default function CollaboratorOrganizations() {
               </tr>
             </thead>
             <tbody>
-              {organizations.map((organization) => (
+              {collection.rows.map((organization) => (
                 <tr key={organization.id}>
                   <td>{organization.name}</td>
                   <td>
@@ -84,7 +103,7 @@ export default function CollaboratorOrganizations() {
           {!organizations.length ? (
             <p className="empty-note">Create the first organization.</p>
           ) : null}
-        </div>
+        </PaginatedRegion>
       </section>
 
       <Modal
@@ -110,7 +129,7 @@ export default function CollaboratorOrganizations() {
               disabled={action.pending}
               form="collaborator-org-form"
             >
-              Create organization
+              {action.pending ? "Creating…" : "Create organization"}
             </button>
           </>
         }
@@ -137,8 +156,9 @@ export default function CollaboratorOrganizations() {
             />
           </div>
           <div className="field">
-            <label>Organization type</label>
+            <label htmlFor="organizations-select-1">Organization type</label>
             <Select
+              id="organizations-select-1"
               value={form.type}
               onValueChange={(value) => setForm({ ...form, type: value })}
               ariaLabel="Organization type"

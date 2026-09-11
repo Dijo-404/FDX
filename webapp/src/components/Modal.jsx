@@ -55,7 +55,11 @@ export default function Modal({
                 </button>
               </Dialog.Close>
             </header>
-            <div className="modal-body">{children}</div>
+            <div className="modal-body">
+              <fieldset className="modal-fields" disabled={busy}>
+                {children}
+              </fieldset>
+            </div>
             {footer ? <footer className="modal-footer">{footer}</footer> : null}
           </Dialog.Content>
         </Dialog.Overlay>

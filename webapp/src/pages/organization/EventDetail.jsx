@@ -1,3 +1,5 @@
+import { formatDateTime } from "../../lib/formatDate";
+import PaginatedRegion from "../../components/PaginatedRegion";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import ConfirmAction from "../../components/ConfirmAction";
@@ -8,7 +10,7 @@ import PageState from "../../components/PageState";
 import StatCard from "../../components/StatCard";
 import { useAuth } from "../../context/AuthContext";
 import { usePlatform } from "../../context/PlatformContext";
-import useInfiniteScroll from "../../hooks/useInfiniteScroll";
+import usePagination from "../../hooks/usePagination";
 import { api } from "../../lib/api";
 
 export default function EventDetail() {
@@ -21,7 +23,7 @@ export default function EventDetail() {
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteError, setDeleteError] = useState("");
-  const participantsTable = useInfiniteScroll(
+  const participantsTable = usePagination(
     data?.participantsList ?? [],
     "Recent event participants",
   );
@@ -88,7 +90,7 @@ export default function EventDetail() {
             <div className="page-head">
               <div>
                 <p className="eyebrow">Event results</p>
-                <h2>{data.name}</h2>
+                <h1>{data.name}</h1>
                 <p>
                   {data.location || "No location"} ·{" "}
                   {new Date(`${data.date}T00:00:00`).toLocaleDateString()} ·
@@ -153,9 +155,9 @@ export default function EventDetail() {
                     Manage all
                   </Link>
                 </div>
-                <div
-                  className="table-wrap infinite-scroll"
-                  {...participantsTable.scrollProps}
+                <PaginatedRegion
+                  className="table-wrap"
+                  pagination={participantsTable}
                 >
                   <table>
                     <thead>
@@ -193,7 +195,7 @@ export default function EventDetail() {
                       Add participants to invite them to enroll for this event.
                     </p>
                   ) : null}
-                </div>
+                </PaginatedRegion>
               </section>
               <section className="card section">
                 <div className="section-head">
@@ -213,9 +215,7 @@ export default function EventDetail() {
                     <div className="job-row" key={photo.id}>
                       <div>
                         <strong>{photo.filename}</strong>
-                        <span>
-                          {new Date(photo.uploadedAt).toLocaleString()}
-                        </span>
+                        <span>{formatDateTime(photo.uploadedAt)}</span>
                       </div>
                       <Badge status={photo.status} />
                     </div>

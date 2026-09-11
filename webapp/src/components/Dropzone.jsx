@@ -12,16 +12,41 @@ export default function Dropzone({
   disabled = false,
   value,
   onFiles,
+  maxFileBytes,
 }) {
   const inputRef = useRef(null);
   const directoryInputRef = useRef(null);
   const [dragOver, setDragOver] = useState(false);
   const [localFiles, setLocalFiles] = useState([]);
+  const [selectionError, setSelectionError] = useState("");
   const files = value ?? localFiles;
 
   function addFiles(fileList) {
     if (disabled) return;
-    const list = Array.from(fileList);
+    const patterns = (accept || "")
+      .split(",")
+      .map((item) => item.trim().toLowerCase());
+    const list = Array.from(fileList).filter((file) => {
+      const matches =
+        !accept ||
+        patterns.some((pattern) =>
+          pattern.startsWith(".")
+            ? file.name.toLowerCase().endsWith(pattern)
+            : pattern.endsWith("/*")
+              ? file.type.startsWith(pattern.slice(0, -1))
+              : file.type === pattern,
+        );
+      return (
+        matches && file.size > 0 && (!maxFileBytes || file.size <= maxFileBytes)
+      );
+    });
+    const rejected = fileList.length - list.length;
+    setSelectionError(
+      rejected
+        ? `${rejected} file(s) could not be added. Check the allowed formats${maxFileBytes ? ` and ${Math.round(maxFileBytes / 1024 ** 2)} MB size limit` : ""}; empty files are not accepted.`
+        : "",
+    );
+    if (!list.length) return;
     const next = multiple ? [...list, ...files] : list.slice(0, 1);
     if (value === undefined) setLocalFiles(next);
     onFiles?.(next);
@@ -41,23 +66,8 @@ export default function Dropzone({
           setDragOver(false);
           addFiles(event.dataTransfer.files);
         }}
-        onClick={
-          allowDirectory
-            ? undefined
-            : () => !disabled && inputRef.current?.click()
-        }
-        onKeyDown={
-          allowDirectory
-            ? undefined
-            : (event) => {
-                if (!disabled && (event.key === "Enter" || event.key === " ")) {
-                  event.preventDefault();
-                  inputRef.current?.click();
-                }
-              }
-        }
-        role={allowDirectory ? "group" : "button"}
-        tabIndex={allowDirectory ? undefined : 0}
+        role="group"
+        aria-label={title}
         aria-disabled={disabled}
       >
         <input
@@ -93,7 +103,7 @@ export default function Dropzone({
         <Icon name="upload" size={22} />
         <strong>{title}</strong>
         <span>{hint}</span>
-        {allowDirectory ? (
+        {
           <div className="dropzone-actions">
             <button
               type="button"
@@ -103,18 +113,25 @@ export default function Dropzone({
             >
               Choose files
             </button>
-            <button
-              type="button"
-              className="dropzone-action"
-              disabled={disabled}
-              onClick={() => directoryInputRef.current?.click()}
-            >
-              Choose folder
-            </button>
+            {allowDirectory && (
+              <button
+                type="button"
+                className="dropzone-action"
+                disabled={disabled}
+                onClick={() => directoryInputRef.current?.click()}
+              >
+                Choose folder
+              </button>
+            )}
           </div>
-        ) : null}
+        }
       </div>
 
+      {selectionError && (
+        <p className="notice error" role="alert">
+          {selectionError}
+        </p>
+      )}
       {files.length > 0 ? (
         <ul className="dropzone-file-list">
           {files.slice(0, 5).map((file, index) => (
@@ -123,6 +140,21 @@ export default function Dropzone({
               <span className="dropzone-file-size">
                 {(file.size / 1024).toFixed(0)} KB
               </span>
+              <button
+                type="button"
+                className="btn small"
+                disabled={disabled}
+                aria-label={`Remove ${file.name}`}
+                onClick={() => {
+                  const next = files.filter(
+                    (_, currentIndex) => currentIndex !== index,
+                  );
+                  if (value === undefined) setLocalFiles(next);
+                  onFiles?.(next);
+                }}
+              >
+                Remove
+              </button>
             </li>
           ))}
           {files.length > 5 ? (

@@ -1,3 +1,4 @@
+import { formatDateTime } from "../../lib/formatDate";
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import PageState from "../../components/PageState";
@@ -283,8 +284,7 @@ export default function Enrollment() {
               </p>
               <span>
                 This link remains available until{" "}
-                {new Date(done.expires_at ?? info?.expires_at).toLocaleString()}
-                .
+                {formatDateTime(done.expires_at ?? info?.expires_at)}.
               </span>
             </div>
           </section>

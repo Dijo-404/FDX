@@ -1,27 +1,29 @@
-import useInfiniteScroll from "../hooks/useInfiniteScroll";
+import { formatDateTime } from "../lib/formatDate";
+import PaginatedRegion from "./PaginatedRegion";
+import useRemotePagination from "../hooks/useRemotePagination";
+import { usePlatform } from "../context/PlatformContext";
 
 const LEVEL_TONE = { info: "success", warning: "warning", danger: "danger" };
 
-export default function LogsTable({ logs, total, title, subtitle }) {
-  const logsTable = useInfiniteScroll(logs, `${title} records`);
+export default function LogsTable({ endpoint, title, subtitle }) {
+  const { lastUpdated } = usePlatform();
+  const logsTable = useRemotePagination(
+    endpoint,
+    `${title} records`,
+    lastUpdated,
+  );
 
   return (
     <div className="page">
       <div className="page-head">
         <div>
-          <h2>{title}</h2>
+          <h1>{title}</h1>
           <p>{subtitle}</p>
-          <p>
-            Showing the latest {logs.length.toLocaleString()} of{" "}
-            {(total ?? logs.length).toLocaleString()} audit records
-          </p>
+          <p>Most recent activity first</p>
         </div>
       </div>
 
-      <div
-        className="card table-wrap infinite-scroll"
-        {...logsTable.scrollProps}
-      >
+      <PaginatedRegion className="card table-wrap" pagination={logsTable}>
         <table>
           <thead>
             <tr>
@@ -34,7 +36,7 @@ export default function LogsTable({ logs, total, title, subtitle }) {
           <tbody>
             {logsTable.rows.map((log) => (
               <tr key={log.id}>
-                <td>{log.timestamp}</td>
+                <td>{formatDateTime(log.created_at)}</td>
                 <td>{log.actor}</td>
                 <td>
                   <span
@@ -49,10 +51,10 @@ export default function LogsTable({ logs, total, title, subtitle }) {
             ))}
           </tbody>
         </table>
-        {!logs.length ? (
+        {!logsTable.rows.length ? (
           <p className="empty-note">No audit activity recorded yet.</p>
         ) : null}
-      </div>
+      </PaginatedRegion>
     </div>
   );
 }

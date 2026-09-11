@@ -136,7 +136,7 @@ export default function Settings() {
       <div className="page-head">
         <div>
           <p className="eyebrow">Workspace configuration</p>
-          <h2>Settings</h2>
+          <h1>Settings</h1>
           <p>Organization profile and policy boundaries.</p>
         </div>
       </div>

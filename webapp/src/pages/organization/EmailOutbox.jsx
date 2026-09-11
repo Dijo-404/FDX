@@ -1,13 +1,15 @@
+import { formatDateTime } from "../../lib/formatDate";
+import PaginatedRegion from "../../components/PaginatedRegion";
 import useAsyncAction from "../../hooks/useAsyncAction";
 import Badge from "../../components/Badge";
 import Icon from "../../components/Icon";
 import { usePlatform } from "../../context/PlatformContext";
-import useInfiniteScroll from "../../hooks/useInfiniteScroll";
+import usePagination from "../../hooks/usePagination";
 
 export default function EmailOutbox({ embedded = false }) {
   const action = useAsyncAction();
   const { emails, emailTotal, retryEmail } = usePlatform();
-  const emailsTable = useInfiniteScroll(emails, "Email delivery records");
+  const emailsTable = usePagination(emails, "Email delivery records");
   return (
     <section
       id={embedded ? "email-delivery" : undefined}
@@ -16,7 +18,7 @@ export default function EmailOutbox({ embedded = false }) {
       <div className={embedded ? "section-head" : "page-head"}>
         <div>
           <p className="eyebrow">Notification service</p>
-          {embedded ? <h3>Email delivery</h3> : <h2>Email delivery</h2>}
+          {embedded ? <h3>Email delivery</h3> : <h1>Email delivery</h1>}
           <p>
             Invitations, enrollment links, and private galleries · Showing{" "}
             {emails.length} of {emailTotal ?? emails.length} email records.
@@ -28,10 +30,7 @@ export default function EmailOutbox({ embedded = false }) {
           {action.error}
         </p>
       ) : null}
-      <div
-        className="card table-wrap infinite-scroll"
-        {...emailsTable.scrollProps}
-      >
+      <PaginatedRegion className="card table-wrap" pagination={emailsTable}>
         <table>
           <thead>
             <tr>
@@ -39,7 +38,7 @@ export default function EmailOutbox({ embedded = false }) {
               <th>Subject</th>
               <th>Provider</th>
               <th>Status</th>
-              <th>Attempts</th>
+              <th className="numeric">Attempts</th>
               <th>Sent / next attempt</th>
               <th />
             </tr>
@@ -58,12 +57,12 @@ export default function EmailOutbox({ embedded = false }) {
                 <td>
                   <Badge status={email.status} />
                 </td>
-                <td>{email.attempts}</td>
+                <td className="numeric">{email.attempts}</td>
                 <td>
                   {email.sentAt
-                    ? new Date(email.sentAt).toLocaleString()
+                    ? formatDateTime(email.sentAt)
                     : email.nextAttemptAt
-                      ? new Date(email.nextAttemptAt).toLocaleString()
+                      ? formatDateTime(email.nextAttemptAt)
                       : "—"}
                 </td>
                 <td>
@@ -84,7 +83,7 @@ export default function EmailOutbox({ embedded = false }) {
         {!emails.length ? (
           <p className="empty-note">No email has been queued.</p>
         ) : null}
-      </div>
+      </PaginatedRegion>
     </section>
   );
 }

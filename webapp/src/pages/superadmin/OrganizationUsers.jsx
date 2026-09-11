@@ -1,3 +1,6 @@
+import SearchField from "../../components/SearchField";
+import useListQuery from "../../hooks/useListQuery";
+import PaginatedRegion from "../../components/PaginatedRegion";
 import useAsyncAction from "../../hooks/useAsyncAction";
 import { useMemo, useState } from "react";
 import Badge from "../../components/Badge";
@@ -5,14 +8,14 @@ import Icon from "../../components/Icon";
 import Modal from "../../components/Modal";
 import Select from "../../components/Select";
 import { usePlatform } from "../../context/PlatformContext";
-import useInfiniteScroll from "../../hooks/useInfiniteScroll";
+import usePagination from "../../hooks/usePagination";
 
 export default function OrganizationUsers() {
   const action = useAsyncAction();
   const { organizations, organizationUsers, addOrganizationUser } =
     usePlatform();
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useListQuery("search", "");
   const [notice, setNotice] = useState("");
   const [form, setForm] = useState({
     name: "",
@@ -29,7 +32,7 @@ export default function OrganizationUsers() {
       ),
     [organizationUsers, query],
   );
-  const usersTable = useInfiniteScroll(
+  const usersTable = usePagination(
     visible,
     "Organization administrator records",
   );
@@ -64,7 +67,7 @@ export default function OrganizationUsers() {
       <div className="page-head">
         <div>
           <p className="eyebrow">Access management</p>
-          <h2>Users and collaborators</h2>
+          <h1>Users and collaborators</h1>
           <p>
             Invite tenant administrators or restricted platform collaborators.
           </p>
@@ -74,30 +77,23 @@ export default function OrganizationUsers() {
         </button>
       </div>
       {notice ? (
-        <div className="notice success">
+        <div className="notice success" role="status">
           <Icon name="check" size={16} />
           {notice}
         </div>
       ) : null}
       <div className="toolbar">
-        <div className="toolbar-search">
-          <Icon name="search" size={15} />
-          <input
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              usersTable.reset();
-            }}
-            aria-label="Search users or organizations"
-            placeholder="Search users or organizations"
-          />
-        </div>
+        <SearchField
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+          }}
+          label="Search users or organizations"
+          placeholder="Search users or organizations"
+        />
         <span className="result-count">{visible.length} users</span>
       </div>
-      <div
-        className="card table-wrap infinite-scroll"
-        {...usersTable.scrollProps}
-      >
+      <PaginatedRegion className="card table-wrap" pagination={usersTable}>
         <table>
           <thead>
             <tr>
@@ -147,7 +143,7 @@ export default function OrganizationUsers() {
           </tbody>
         </table>
         {!visible.length ? <p className="empty-note">No users found.</p> : null}
-      </div>
+      </PaginatedRegion>
       <Modal
         open={open}
         busy={action.pending}
@@ -209,8 +205,9 @@ export default function OrganizationUsers() {
             />
           </div>
           <div className="field">
-            <label>Role</label>
+            <label htmlFor="organizationusers-select-1">Role</label>
             <Select
+              id="organizationusers-select-1"
               value={form.role}
               onValueChange={(value) => setForm({ ...form, role: value })}
               ariaLabel="Role"
@@ -222,8 +219,9 @@ export default function OrganizationUsers() {
           </div>
           {form.role === "org_admin" ? (
             <div className="field">
-              <label>Organization</label>
+              <label htmlFor="organizationusers-select-2">Organization</label>
               <Select
+                id="organizationusers-select-2"
                 value={selectedOrganizationId}
                 onValueChange={(value) =>
                   setForm({ ...form, organizationId: value })

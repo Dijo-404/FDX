@@ -1,16 +1,17 @@
+import PaginatedRegion from "../../components/PaginatedRegion";
 import useAsyncAction from "../../hooks/useAsyncAction";
 import Badge from "../../components/Badge";
 import Icon from "../../components/Icon";
 import PageState from "../../components/PageState";
 import StatCard from "../../components/StatCard";
 import { usePlatform } from "../../context/PlatformContext";
-import useInfiniteScroll from "../../hooks/useInfiniteScroll";
+import usePagination from "../../hooks/usePagination";
 export default function SystemHealth() {
   const action = useAsyncAction();
   const { system, loading, error, adminRetryEmail } = usePlatform();
   const queues = system?.queues ?? {};
   const services = system?.services ?? [];
-  const emailsTable = useInfiniteScroll(
+  const emailsTable = usePagination(
     system?.recentEmails ?? [],
     "System email delivery records",
   );
@@ -19,7 +20,7 @@ export default function SystemHealth() {
       <div className="page-head">
         <div>
           <p className="eyebrow">Platform operations</p>
-          <h2>System health</h2>
+          <h1>System health</h1>
           <p>Live infrastructure checks and queue pressure.</p>
         </div>
       </div>
@@ -113,10 +114,7 @@ export default function SystemHealth() {
                   <p>Persistent provider results and retry state</p>
                 </div>
               </div>
-              <div
-                className="table-wrap infinite-scroll"
-                {...emailsTable.scrollProps}
-              >
+              <PaginatedRegion className="table-wrap" pagination={emailsTable}>
                 <table>
                   <thead>
                     <tr>
@@ -124,7 +122,7 @@ export default function SystemHealth() {
                       <th>Subject</th>
                       <th>Provider</th>
                       <th>Status</th>
-                      <th>Attempts</th>
+                      <th className="numeric">Attempts</th>
                       <th />
                     </tr>
                   </thead>
@@ -142,7 +140,7 @@ export default function SystemHealth() {
                         <td>
                           <Badge status={email.status} />
                         </td>
-                        <td>{email.attempts}</td>
+                        <td className="numeric">{email.attempts}</td>
                         <td>
                           {email.status === "failed" ? (
                             <button
@@ -163,7 +161,7 @@ export default function SystemHealth() {
                 {!system.recentEmails?.length ? (
                   <p className="empty-note">No email has been queued.</p>
                 ) : null}
-              </div>
+              </PaginatedRegion>
             </section>
           </>
         ) : null}

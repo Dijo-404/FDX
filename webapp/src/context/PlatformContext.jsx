@@ -145,11 +145,6 @@ export function PlatformProvider({ children }) {
               add("/admin/users", (result) => ({
                 organizationUsers: result.items,
               }));
-            if (pathname === "/admin/logs")
-              add("/admin/logs", (result) => ({
-                logs: result.items,
-                logTotal: result.total,
-              }));
             if (["/admin", "/admin/system"].includes(pathname))
               add("/admin/system", (system) => ({
                 system,
@@ -210,11 +205,6 @@ export function PlatformProvider({ children }) {
                   emailTotal: result.total,
                 }));
             }
-            if (pathname === "/organization/logs")
-              add("/organization/logs", (result) => ({
-                logs: result.items,
-                logTotal: result.total,
-              }));
             if (pathname === "/organization/settings")
               add("/organization/settings", (organization) => ({
                 organization,

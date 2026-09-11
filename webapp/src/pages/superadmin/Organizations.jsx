@@ -1,3 +1,6 @@
+import SearchField from "../../components/SearchField";
+import useListQuery from "../../hooks/useListQuery";
+import PaginatedRegion from "../../components/PaginatedRegion";
 import { localDate } from "../../lib/eventDates";
 import useAsyncAction from "../../hooks/useAsyncAction";
 import { useMemo, useState } from "react";
@@ -7,8 +10,9 @@ import Icon from "../../components/Icon";
 import Modal from "../../components/Modal";
 import Select from "../../components/Select";
 import Toggle from "../../components/Toggle";
+import ConfirmAction from "../../components/ConfirmAction";
 import { usePlatform } from "../../context/PlatformContext";
-import useInfiniteScroll from "../../hooks/useInfiniteScroll";
+import usePagination from "../../hooks/usePagination";
 import "./Organizations.css";
 
 const defaultExpiry = () => {
@@ -106,10 +110,11 @@ function PolicyEditor({ organization, update }) {
 export default function Organizations() {
   const action = useAsyncAction();
   const accountAction = useAsyncAction();
+  const [accountChange, setAccountChange] = useState(null);
   const { organizations, addOrganization, updateOrganization } = usePlatform();
   const [selectedId, setSelectedId] = useState("");
-  const [query, setQuery] = useState("");
-  const [type, setType] = useState("ALL");
+  const [query, setQuery] = useListQuery("search", "");
+  const [type, setType] = useListQuery("type", "ALL");
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const selected =
@@ -125,7 +130,7 @@ export default function Organizations() {
       ),
     [organizations, query, type],
   );
-  const organizationsTable = useInfiniteScroll(visible, "Organization records");
+  const organizationsTable = usePagination(visible, "Organization records");
 
   async function submit(event) {
     event.preventDefault();
@@ -142,7 +147,7 @@ export default function Organizations() {
       <div className="page-head">
         <div>
           <p className="eyebrow">Tenant management</p>
-          <h2>Organizations</h2>
+          <h1>Organizations</h1>
           <p>
             Create colleges and companies, control access, quotas and retention.
           </p>
@@ -152,23 +157,18 @@ export default function Organizations() {
         </button>
       </div>
       <div className="toolbar">
-        <div className="toolbar-search">
-          <Icon name="search" size={15} />
-          <input
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              organizationsTable.reset();
-            }}
-            aria-label="Search organizations"
-            placeholder="Search organizations"
-          />
-        </div>
+        <SearchField
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+          }}
+          label="Search organizations"
+          placeholder="Search organizations"
+        />
         <Select
           value={type}
           onValueChange={(value) => {
             setType(value);
-            organizationsTable.reset();
           }}
           ariaLabel="Filter by organization type"
           options={[
@@ -180,9 +180,9 @@ export default function Organizations() {
         <span className="result-count">{visible.length} organizations</span>
       </div>
       <div className="admin-split">
-        <section
-          className="card table-wrap infinite-scroll organizations-table"
-          {...organizationsTable.scrollProps}
+        <PaginatedRegion
+          className="card table-wrap organizations-table"
+          pagination={organizationsTable}
         >
           <table>
             <thead>
@@ -248,7 +248,7 @@ export default function Organizations() {
           {!visible.length ? (
             <p className="empty-note">No organizations found.</p>
           ) : null}
-        </section>
+        </PaginatedRegion>
         {selected ? (
           <aside className="card section organization-detail">
             <div className="section-head">
@@ -260,14 +260,15 @@ export default function Organizations() {
                 label="Account active"
                 disabled={accountAction.pending}
                 checked={selected.status === "active"}
-                onChange={() =>
-                  accountAction.run(() =>
-                    updateOrganization(selected.id, {
-                      status:
-                        selected.status === "active" ? "suspended" : "active",
-                    }),
-                  )
-                }
+                onChange={() => {
+                  accountAction.clearError();
+                  setAccountChange({
+                    id: selected.id,
+                    name: selected.name,
+                    status:
+                      selected.status === "active" ? "suspended" : "active",
+                  });
+                }}
               />
             </div>
             <div className="gauge-row">
@@ -320,6 +321,32 @@ export default function Organizations() {
           </aside>
         ) : null}
       </div>
+      <ConfirmAction
+        open={Boolean(accountChange)}
+        onClose={() => setAccountChange(null)}
+        title={
+          accountChange?.status === "suspended"
+            ? "Suspend organization?"
+            : "Activate organization?"
+        }
+        description={`${accountChange?.name ?? "This organization"} will ${accountChange?.status === "suspended" ? "lose access to its workspace" : "regain access to its workspace"}.`}
+        confirmLabel={
+          accountChange?.status === "suspended"
+            ? "Suspend organization"
+            : "Activate organization"
+        }
+        danger={accountChange?.status === "suspended"}
+        pending={accountAction.pending}
+        error={accountAction.error}
+        onConfirm={() =>
+          accountAction.run(async () => {
+            await updateOrganization(accountChange.id, {
+              status: accountChange.status,
+            });
+            setAccountChange(null);
+          })
+        }
+      />
       <Modal
         open={open}
         busy={action.pending}
@@ -343,7 +370,7 @@ export default function Organizations() {
               disabled={action.pending}
               form="organization-form"
             >
-              Create organization
+              {action.pending ? "Creating…" : "Create organization"}
             </button>
           </>
         }
@@ -367,8 +394,9 @@ export default function Organizations() {
             />
           </div>
           <div className="field">
-            <label>Organization type</label>
+            <label htmlFor="organizations-select-1">Organization type</label>
             <Select
+              id="organizations-select-1"
               value={form.type}
               onValueChange={(value) => setForm({ ...form, type: value })}
               ariaLabel="Organization type"

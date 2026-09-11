@@ -1,12 +1,13 @@
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 100;
+  z-index: var(--z-modal);
   display: grid;
   place-items: center;
-  padding: max(20px, env(safe-area-inset-top))
-    max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom))
-    max(20px, env(safe-area-inset-left));
+  padding: max(var(--space-5), env(safe-area-inset-top))
+    max(var(--space-5), env(safe-area-inset-right))
+    max(var(--space-5), env(safe-area-inset-bottom))
+    max(var(--space-5), env(safe-area-inset-left));
   background: rgba(9, 18, 43, 0.58);
 }
 
@@ -18,7 +19,7 @@
   background: var(--surface);
   border: 1px solid rgba(255, 255, 255, 0.4);
   border-radius: var(--radius-xl);
-  box-shadow: 0 30px 80px rgba(7, 16, 48, 0.28);
+  box-shadow: var(--shadow-lg);
   overflow: hidden;
 }
 
@@ -27,8 +28,8 @@
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 16px;
-  padding: 20px 22px;
+  gap: var(--space-lg);
+  padding: var(--space-5) var(--space-xl);
 }
 
 .modal-head {
@@ -44,7 +45,7 @@
   font-size: 13px;
 }
 .modal-body {
-  padding: 22px;
+  padding: var(--space-xl);
   overflow-y: auto;
 }
 .modal-footer {
@@ -53,8 +54,8 @@
 }
 
 .icon-button {
-  width: 34px;
-  height: 34px;
+  width: var(--control-height);
+  height: var(--control-height);
   display: inline-grid;
   place-items: center;
   border: 1px solid var(--border);

@@ -1,5 +1,8 @@
+import { formatDateTime } from "../../lib/formatDate";
+import SearchField from "../../components/SearchField";
+import useListQuery from "../../hooks/useListQuery";
+import PaginatedRegion from "../../components/PaginatedRegion";
 import { useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
 import useAsyncAction from "../../hooks/useAsyncAction";
 import Badge from "../../components/Badge";
 import Dropzone from "../../components/Dropzone";
@@ -8,7 +11,7 @@ import Modal from "../../components/Modal";
 import Select from "../../components/Select";
 import StatCard from "../../components/StatCard";
 import { usePlatform } from "../../context/PlatformContext";
-import useInfiniteScroll from "../../hooks/useInfiniteScroll";
+import usePagination from "../../hooks/usePagination";
 export default function Participants() {
   const {
     events,
@@ -16,10 +19,9 @@ export default function Participants() {
     validateParticipantImport,
     confirmParticipantImport,
   } = usePlatform();
-  const [searchParams] = useSearchParams();
   const action = useAsyncAction();
-  const [eventId, setEventId] = useState(searchParams.get("event") || "");
-  const [query, setQuery] = useState("");
+  const [eventId, setEventId] = useListQuery("event");
+  const [query, setQuery] = useListQuery("search", "");
   const [open, setOpen] = useState(false);
   const [queued, setQueued] = useState(null);
   const [notice, setNotice] = useState("");
@@ -34,7 +36,7 @@ export default function Participants() {
       ),
     [eventId, participants, query],
   );
-  const participantsTable = useInfiniteScroll(visible, "Participant records");
+  const participantsTable = usePagination(visible, "Participant records");
   const verified = participants.filter(
     (p) => p.enrollment === "verified",
   ).length;
@@ -61,7 +63,7 @@ export default function Participants() {
       <div className="page-head">
         <div>
           <p className="eyebrow">Identity enrollment</p>
-          <h2>Participants</h2>
+          <h1>Participants</h1>
           <p>Import attendees and track consent-based face enrollment.</p>
         </div>
         <button
@@ -73,7 +75,7 @@ export default function Participants() {
         </button>
       </div>
       {notice ? (
-        <div className="notice success">
+        <div className="notice success" role="status">
           <Icon name="check" size={16} />
           {notice}
         </div>
@@ -109,7 +111,6 @@ export default function Participants() {
           value={eventId}
           onValueChange={(value) => {
             setEventId(value);
-            participantsTable.reset();
           }}
           ariaLabel="Filter by event"
           options={[
@@ -120,23 +121,19 @@ export default function Participants() {
             })),
           ]}
         />
-        <div className="toolbar-search">
-          <Icon name="search" size={15} />
-          <input
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              participantsTable.reset();
-            }}
-            aria-label="Search name or email"
-            placeholder="Search name or email"
-          />
-        </div>
+        <SearchField
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+          }}
+          label="Search name or email"
+          placeholder="Search name or email"
+        />
         <span className="result-count">{visible.length} participants</span>
       </div>
-      <div
-        className="card table-wrap infinite-scroll"
-        {...participantsTable.scrollProps}
+      <PaginatedRegion
+        className="card table-wrap"
+        pagination={participantsTable}
       >
         <table>
           <thead>
@@ -144,7 +141,7 @@ export default function Participants() {
               <th>Participant</th>
               <th>Event</th>
               <th>Enrollment</th>
-              <th>Matches</th>
+              <th className="numeric">Matches</th>
               <th>Delivery</th>
               <th>Imported</th>
             </tr>
@@ -171,13 +168,11 @@ export default function Participants() {
                 <td>
                   <Badge status={p.enrollment} />
                 </td>
-                <td>{p.matches}</td>
+                <td className="numeric">{p.matches}</td>
                 <td>
                   <Badge status={p.delivery} />
                 </td>
-                <td>
-                  {p.uploadedAt ? new Date(p.uploadedAt).toLocaleString() : "—"}
-                </td>
+                <td>{p.uploadedAt ? formatDateTime(p.uploadedAt) : "—"}</td>
               </tr>
             ))}
           </tbody>
@@ -185,7 +180,7 @@ export default function Participants() {
         {!visible.length ? (
           <p className="empty-note">No participants found.</p>
         ) : null}
-      </div>
+      </PaginatedRegion>
       {action.error && !open ? (
         <p className="notice error" role="alert">
           {action.error}
@@ -214,7 +209,11 @@ export default function Participants() {
               disabled={action.pending || !queued || !selectedEvent}
               onClick={runImport}
             >
-              {preview ? "Confirm import" : "Validate import"}
+              {action.pending
+                ? "Processing…"
+                : preview
+                  ? "Confirm import"
+                  : "Validate import"}
             </button>
           </>
         }
@@ -226,8 +225,9 @@ export default function Participants() {
         ) : null}
         <div className="form-grid single">
           <div className="field">
-            <label>Event</label>
+            <label htmlFor="participants-select-1">Event</label>
             <Select
+              id="participants-select-1"
               value={selectedEvent}
               disabled={action.pending}
               onValueChange={(value) => {
@@ -244,7 +244,9 @@ export default function Participants() {
           </div>
           <Dropzone
             title="Add participant list"
-            hint="Drop .csv, .xlsx or click to browse"
+            hint="CSV, XLS, XLSX or XLSM · Maximum 10 MB"
+            maxFileBytes={10 * 1024 ** 2}
+            value={queued ? [queued] : []}
             accept=".csv,.xls,.xlsx,.xlsm"
             multiple={false}
             disabled={action.pending}

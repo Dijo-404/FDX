@@ -16,13 +16,13 @@ export default function PageState({
           <span />
           <span />
         </div>
-        <strong>Loading workspace…</strong>
+        <strong>{title || "Loading…"}</strong>
       </div>
     );
   if (error)
     return (
       <div className="page-state card error" role="alert">
-        <strong>Unable to load this workspace</strong>
+        <strong>{title || "Unable to load this page"}</strong>
         <p>{error}</p>
         {onRetry ? (
           <button type="button" className="btn" onClick={() => onRetry()}>

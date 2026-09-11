@@ -1,3 +1,7 @@
+import SearchField from "../../components/SearchField";
+import PaginatedRegion from "../../components/PaginatedRegion";
+import usePagination from "../../hooks/usePagination";
+import useListQuery from "../../hooks/useListQuery";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { localDate, retentionExpiry } from "../../lib/eventDates";
@@ -29,6 +33,13 @@ export default function Events() {
   const { events, addEvent } = usePlatform();
   const { user } = useAuth();
   const action = useAsyncAction();
+  const [query, setQuery] = useListQuery("search");
+  const visible = events.filter((item) =>
+    `${item.name} ${item.organization ?? ""} ${item.location ?? ""}`
+      .toLowerCase()
+      .includes(query.toLowerCase()),
+  );
+  const collection = usePagination(visible, "organization events");
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(eventDefaults);
   async function submit(event) {
@@ -45,7 +56,7 @@ export default function Events() {
       <div className="page-head">
         <div>
           <p className="eyebrow">Event workspace</p>
-          <h2>Events</h2>
+          <h1>Events</h1>
           <p>
             Create an event, enroll participants, process photos and deliver
             private galleries.
@@ -56,6 +67,14 @@ export default function Events() {
             <Icon name="plus" size={16} /> Create event
           </button>
         ) : null}
+      </div>
+      <div className="toolbar">
+        <SearchField
+          label="Search events"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search events"
+        />
       </div>
       <div className="workflow-strip">
         {[
@@ -72,8 +91,8 @@ export default function Events() {
           </div>
         ))}
       </div>
-      <div className="events-grid">
-        {events.map((event) => {
+      <PaginatedRegion pagination={collection} className="events-grid">
+        {collection.rows.map((event) => {
           const workflow = eventWorkflow(event);
           const progress = workflow.percent;
           return (
@@ -91,7 +110,7 @@ export default function Events() {
                 </div>
                 <Badge status={workflow.state}>{workflow.label}</Badge>
               </div>
-              <div>
+              <div className="event-card-summary">
                 <h3>{event.name}</h3>
                 <p className="event-date">{event.location}</p>
               </div>
@@ -136,8 +155,12 @@ export default function Events() {
         })}
         {!events.length ? (
           <div className="card page-state">
-            <strong>No events yet</strong>
-            <p>Create an event to organize photos and participant galleries.</p>
+            <strong>{query ? "No matching events" : "No events yet"}</strong>
+            <p>
+              {query
+                ? "Try another search or clear the search field."
+                : "Create an event to organize photos and participant galleries."}
+            </p>
             {user?.role === "org_admin" ? (
               <button className="btn primary" onClick={() => setOpen(true)}>
                 Create your first event
@@ -145,7 +168,7 @@ export default function Events() {
             ) : null}
           </div>
         ) : null}
-      </div>
+      </PaginatedRegion>
       <Modal
         open={open}
         busy={action.pending}
@@ -169,7 +192,7 @@ export default function Events() {
               disabled={action.pending}
               form="event-form"
             >
-              Create event
+              {action.pending ? "Creating…" : "Create event"}
             </button>
           </>
         }

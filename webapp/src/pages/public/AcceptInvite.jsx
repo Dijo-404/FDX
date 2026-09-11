@@ -1,3 +1,6 @@
+import useAsyncAction from "../../hooks/useAsyncAction";
+import { api } from "../../lib/api";
+import PasswordInput from "../../components/PasswordInput";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
@@ -7,44 +10,31 @@ export default function AcceptInvite() {
   const { setAuthenticatedSession } = useAuth();
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
-  const [error, setError] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+  const action = useAsyncAction();
+  const [validationError, setValidationError] = useState("");
+  const error = validationError || action.error;
   async function submit(event) {
     event.preventDefault();
+    setValidationError("");
     if (password !== confirm) {
-      setError("Passwords do not match.");
+      setValidationError("Passwords do not match.");
       return;
     }
-    setSubmitting(true);
-    setError("");
-    try {
-      const response = await fetch(`/api/v2/auth/invitations/${token}/accept`, {
+    await action.run(async () => {
+      const payload = await api(`/v2/auth/invitations/${token}/accept`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
         body: JSON.stringify({ password }),
       });
-      const payload = await response.json();
-      if (!response.ok)
-        throw new Error(
-          payload?.error?.message || "Invitation could not be accepted",
-        );
       setAuthenticatedSession(payload);
       const user = payload?.data?.user ?? payload?.user;
       navigate(
         user?.role === "collaborator" ? "/collaborator" : "/organization",
-        {
-          replace: true,
-        },
+        { replace: true },
       );
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setSubmitting(false);
-    }
+    });
   }
   return (
-    <div className="public-shell">
+    <main className="public-shell">
       <form className="login-card public-auth-card card" onSubmit={submit}>
         <span className="login-mark">FDX</span>
         <div>
@@ -54,40 +44,56 @@ export default function AcceptInvite() {
         </div>
         <div className="field">
           <label htmlFor="invite-password">New password</label>
-          <input
+          <PasswordInput
             id="invite-password"
-            type="password"
+
             minLength="10"
+            aria-describedby={
+              validationError ? "password-help password-error" : "password-help"
+            }
             autoComplete="new-password"
             required
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={(e) => {
+              setPassword(e.target.value);
+              setValidationError("");
+            }}
           />
         </div>
         <div className="field">
           <label htmlFor="invite-password-confirmation">Confirm password</label>
-          <input
+          <PasswordInput
             id="invite-password-confirmation"
-            type="password"
+            aria-invalid={Boolean(validationError)}
+
             minLength="10"
+            aria-describedby={
+              validationError ? "password-help password-error" : "password-help"
+            }
             autoComplete="new-password"
             required
             value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
+            onChange={(e) => {
+              setConfirm(e.target.value);
+              setValidationError("");
+            }}
           />
         </div>
+        <p id="password-help" className="field-help">
+          Use at least 10 characters.
+        </p>
         {error ? (
-          <p className="login-error" role="alert">
+          <p id="password-error" className="login-error" role="alert">
             {error}
           </p>
         ) : null}
-        <button type="submit" className="btn primary" disabled={submitting}>
-          {submitting ? "Activating…" : "Activate account"}
+        <button type="submit" className="btn primary" disabled={action.pending}>
+          {action.pending ? "Activating…" : "Activate account"}
         </button>
         <Link to="/login" className="text-link">
           Back to sign in
         </Link>
       </form>
-    </div>
+    </main>
   );
 }

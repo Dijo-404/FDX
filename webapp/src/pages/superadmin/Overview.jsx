@@ -1,15 +1,17 @@
+import { formatDateTime } from "../../lib/formatDate";
+import PaginatedRegion from "../../components/PaginatedRegion";
 import PageState from "../../components/PageState";
 import Icon from "../../components/Icon";
 import StatCard from "../../components/StatCard";
 import { useAuth } from "../../context/AuthContext";
 import { usePlatform } from "../../context/PlatformContext";
-import useInfiniteScroll from "../../hooks/useInfiniteScroll";
+import usePagination from "../../hooks/usePagination";
 
 export default function SuperAdminOverview() {
   const { user } = useAuth();
   const { dashboard, loading, error } = usePlatform();
   const stats = dashboard?.stats;
-  const activityScroll = useInfiniteScroll(
+  const activityScroll = usePagination(
     dashboard?.logs ?? [],
     "Recent platform activity",
   );
@@ -18,7 +20,7 @@ export default function SuperAdminOverview() {
       <div className="page-head">
         <div>
           <p className="eyebrow">Platform overview</p>
-          <h2>Welcome back, {user?.name?.split(" ")[0]}</h2>
+          <h1>Welcome back, {user?.name?.split(" ")[0]}</h1>
           <p>Live operational data from the FDX platform.</p>
         </div>
       </div>
@@ -175,9 +177,9 @@ export default function SuperAdminOverview() {
                   </a>
                 </div>
                 {dashboard.logs.length ? (
-                  <div
-                    className="activity-list activity-list-compact infinite-scroll recent-activity-scroll"
-                    {...activityScroll.scrollProps}
+                  <PaginatedRegion
+                    className="activity-list activity-list-compact"
+                    pagination={activityScroll}
                   >
                     {activityScroll.rows.map((log) => (
                       <div className="activity-row" key={log.id}>
@@ -185,13 +187,12 @@ export default function SuperAdminOverview() {
                         <div className="activity-content">
                           <p className="activity-action">{log.action}</p>
                           <p className="activity-meta">
-                            {log.actor} ·{" "}
-                            {new Date(log.timestamp).toLocaleString()}
+                            {log.actor} · {formatDateTime(log.timestamp)}
                           </p>
                         </div>
                       </div>
                     ))}
-                  </div>
+                  </PaginatedRegion>
                 ) : (
                   <p className="empty-note">No platform activity yet.</p>
                 )}

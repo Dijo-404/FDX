@@ -1,25 +1,58 @@
 .events-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: var(--space-lg);
 }
 
 .event-card {
-  padding: 18px 20px;
-  display: grid;
-  gap: 10px;
+  min-width: 0;
+  padding: var(--space-lg) var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.event-card > * {
+  min-width: 0;
+}
+
+.event-card-summary {
+  flex: 1;
 }
 
 .event-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-sm);
 }
 
 .event-card-head h3 {
   font-size: 15px;
   font-weight: 300;
+}
+
+.event-card-head .badge {
+  flex-shrink: 1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.event-card-head .date-tile {
+  flex-shrink: 0;
+}
+
+.event-card .event-progress > div {
+  gap: var(--space-sm);
+}
+
+.event-card .event-progress strong {
+  flex-shrink: 0;
+}
+
+.event-card footer {
+  flex-wrap: wrap;
+  gap: var(--space-sm);
 }
 
 .event-date {
@@ -30,8 +63,8 @@
 
 .event-stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  padding-top: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-sm);
+  padding-top: var(--space-sm);
   border-top: 1px dashed var(--border);
 }

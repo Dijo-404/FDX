@@ -1,19 +1,21 @@
+import { formatDateTime } from "../../lib/formatDate";
+import PaginatedRegion from "../../components/PaginatedRegion";
 import Badge from "../../components/Badge";
 import StatCard from "../../components/StatCard";
 import { usePlatform } from "../../context/PlatformContext";
-import useInfiniteScroll from "../../hooks/useInfiniteScroll";
+import usePagination from "../../hooks/usePagination";
 import FaceMatches from "./FaceMatches";
 export default function Processing() {
   const { jobs, jobTotal, processingStats, matchStats } = usePlatform();
   const stats = processingStats ?? {};
-  const jobsScroll = useInfiniteScroll(jobs, "Processing job records");
+  const jobsScroll = usePagination(jobs, "Processing job records");
 
   return (
     <div className="page">
       <div className="page-head">
         <div>
           <p className="eyebrow">ML pipeline</p>
-          <h2>Processing & face matches</h2>
+          <h1>Processing & face matches</h1>
           <p>Monitor ingestion and automatic identity results in one place.</p>
         </div>
       </div>
@@ -57,19 +59,14 @@ export default function Processing() {
             </p>
           </div>
         </div>
-        <div
-          className="service-list infinite-scroll processing-jobs-scroll"
-          {...jobsScroll.scrollProps}
-        >
+        <PaginatedRegion className="service-list" pagination={jobsScroll}>
           {jobsScroll.rows.map((job) => (
             <div className="job-row" key={job.id}>
               <div>
                 <strong>
                   {job.type} · {job.photoId?.slice(0, 8)}
                 </strong>
-                <span>
-                  {job.error || new Date(job.createdAt).toLocaleString()}
-                </span>
+                <span>{job.error || formatDateTime(job.createdAt)}</span>
               </div>
               {job.worker && job.worker !== "queued" ? (
                 <code>{job.worker}</code>
@@ -84,7 +81,7 @@ export default function Processing() {
               Upload event photos to create processing jobs.
             </p>
           ) : null}
-        </div>
+        </PaginatedRegion>
       </section>
       <FaceMatches embedded />
       <section className="card section">

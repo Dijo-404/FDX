@@ -1,8 +1,8 @@
 .stat-card {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 20px 22px;
+  gap: var(--space-md);
+  padding: var(--space-5) var(--space-xl);
   box-shadow: var(--shadow-md);
   transition:
     opacity 0.16s ease,

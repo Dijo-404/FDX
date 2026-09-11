@@ -2,23 +2,16 @@
   background: var(--gradient-soft);
 }
 
-.gauge-row {
-  display: flex;
-  justify-content: space-around;
-  gap: 12px;
-  padding: 8px 0;
-}
-
 .detail-fields {
   display: grid;
-  gap: 14px;
+  gap: var(--space-md);
 }
 
 .detail-stat-row {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
-  padding-top: 8px;
+  gap: var(--space-sm);
+  padding-top: var(--space-sm);
   border-top: 1px dashed var(--border);
 }
 

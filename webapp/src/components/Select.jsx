@@ -5,6 +5,7 @@ import "./Select.css";
 const EMPTY_VALUE = "__fdx_empty_value__";
 
 export default function Select({
+  id,
   value,
   onValueChange,
   options,
@@ -23,6 +24,7 @@ export default function Select({
       disabled={disabled}
     >
       <SelectPrimitive.Trigger
+        id={id}
         className={`clean-select-trigger ${className}`.trim()}
         aria-label={ariaLabel}
       >

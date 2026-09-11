@@ -17,3 +17,6 @@ __pycache__/
 *.py[cod]
 *.log
 *.zip
+
+webapp/test-results/
+webapp/playwright-report/

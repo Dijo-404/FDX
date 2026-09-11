@@ -1,6 +1,49 @@
 let accessToken = null;
 let refreshPromise = null;
 
+export async function fetchWithTimeout(path, options = {}) {
+  const { timeoutMs = 30000, ...init } = options;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (init.signal?.aborted) abort();
+  init.signal?.addEventListener("abort", abort, { once: true });
+  const timer = setTimeout(abort, timeoutMs);
+  try {
+    return await fetch(path, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (init.signal?.aborted) throw error;
+    throw new Error(
+      controller.signal.aborted
+        ? "The request took too long. Please try again."
+        : "Unable to connect. Check your connection and try again.",
+    );
+  } finally {
+    clearTimeout(timer);
+    init.signal?.removeEventListener("abort", abort);
+  }
+}
+
+export function responseError(status, payload) {
+  const messages = {
+    401: "Your session or link has expired. Sign in again or request a new link.",
+    403: "You do not have permission to perform this action. Contact your administrator.",
+    404: "This item is no longer available. Refresh the page or check the link.",
+    409: "This item changed or already exists. Refresh and try again.",
+    429: "Too many requests. Please wait a moment before trying again.",
+  };
+  if (status >= 500)
+    return "The service is temporarily unavailable. Please try again shortly.";
+  if (status === 429) return messages[429];
+  const detail = payload?.error?.message ?? payload?.detail ?? payload?.message;
+  if (
+    typeof detail === "string" &&
+    detail.length < 500 &&
+    !/[<>]|Traceback|SQL|Exception/i.test(detail)
+  )
+    return detail;
+  return messages[status] ?? "Check the entered details and try again.";
+}
+
 function normalizeUser(user) {
   if (!user) return null;
   return {
@@ -32,12 +75,13 @@ export function clearSession() {
 
 async function refreshSession() {
   if (!refreshPromise) {
-    refreshPromise = fetch("/api/v2/auth/refresh", {
+    refreshPromise = fetchWithTimeout("/api/v2/auth/refresh", {
       method: "POST",
       credentials: "include",
     })
       .then(async (response) => {
-        if (!response.ok) throw new Error("Session expired");
+        if (!response.ok)
+          throw new Error("Your session expired. Please sign in again.");
         const session = storeSession(await response.json());
         window.dispatchEvent(
           new CustomEvent("fdx:session-refreshed", { detail: session }),
@@ -65,13 +109,15 @@ export async function initializeSession() {
 
 async function request(path, options = {}, retry = true) {
   const headers = new Headers(options.headers || {});
-  const isPublic = path.includes("/public/");
+  const isPublic =
+    path.includes("/public/") ||
+    (path.includes("/auth/") && !path.endsWith("/logout"));
   if (accessToken && !isPublic)
     headers.set("Authorization", `Bearer ${accessToken}`);
   if (typeof options.body === "string" && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const response = await fetch(path, {
+  const response = await fetchWithTimeout(path, {
     ...options,
     headers,
     credentials: "include",
@@ -85,15 +131,12 @@ async function request(path, options = {}, retry = true) {
     await refreshSession();
     return request(path, options, false);
   }
-  const payload = await parseResponsePayload(response);
+  const payload = await parseResponsePayload(response).catch((error) => {
+    if (response.ok) throw error;
+    return null;
+  });
   if (!response.ok) {
-    const validation = payload?.error?.details?.errors ?? payload?.detail;
-    const detail = Array.isArray(validation)
-      ? validation.map((item) => item.msg).join(" · ")
-      : (payload?.error?.message ?? validation);
-    throw new Error(
-      detail || payload?.message || `Request failed (${response.status})`,
-    );
+    throw new Error(responseError(response.status, payload));
   }
   return payload;
 }
@@ -108,7 +151,9 @@ export async function parseResponsePayload(response) {
   try {
     return JSON.parse(text);
   } catch {
-    throw new Error(`Server returned invalid JSON (${response.status})`);
+    throw new Error(
+      "The service returned an unexpected response. Please try again.",
+    );
   }
 }
 
@@ -118,29 +163,33 @@ export function api(path, options = {}) {
 
 export async function directUpload(url, file, headers = {}) {
   if (url.startsWith("/")) {
-    return request(url, { method: "PUT", headers, body: file }, false);
+    return request(
+      url,
+      { method: "PUT", headers, body: file, timeoutMs: 600000 },
+      false,
+    );
   }
 
   // Presigned URLs authenticate through their signature alone.
-  const response = await fetch(url, {
+  const response = await fetchWithTimeout(url, {
     method: "PUT",
     headers,
     body: file,
     credentials: "omit",
+    timeoutMs: 600000,
   });
-  if (!response.ok)
-    throw new Error(`Direct upload failed (${response.status})`);
+  if (!response.ok) throw new Error(responseError(response.status, null));
   return null;
 }
 
 export async function directUploadPart(url, bytes) {
-  const response = await fetch(url, {
+  const response = await fetchWithTimeout(url, {
     method: "PUT",
     body: bytes,
     credentials: "omit",
+    timeoutMs: 600000,
   });
-  if (!response.ok)
-    throw new Error(`Multipart upload failed (${response.status})`);
+  if (!response.ok) throw new Error(responseError(response.status, null));
   const etag = response.headers.get("etag");
   if (!etag)
     throw new Error("Object storage did not expose the multipart ETag header");

@@ -1,12 +1,15 @@
+import { formatDateTime } from "../../lib/formatDate";
+import useListQuery from "../../hooks/useListQuery";
+import PaginatedRegion from "../../components/PaginatedRegion";
 import { useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 import EventDeliveryPanel from "../../components/EventDeliveryPanel";
 import Badge from "../../components/Badge";
 import Dropzone from "../../components/Dropzone";
 import Icon from "../../components/Icon";
 import Select from "../../components/Select";
 import { usePlatform } from "../../context/PlatformContext";
-import useInfiniteScroll from "../../hooks/useInfiniteScroll";
+import usePagination from "../../hooks/usePagination";
 
 const size = (value) =>
   value > 1024 ** 3
@@ -24,8 +27,7 @@ const supportedBatchFile = (file) =>
 
 export default function Uploads() {
   const { events, uploads, uploadTotal, uploadPhotos } = usePlatform();
-  const [searchParams] = useSearchParams();
-  const [eventId, setEventId] = useState(searchParams.get("event") || "");
+  const [eventId, setEventId] = useListQuery("event");
   const [files, setFiles] = useState([]);
   const [selectionNotice, setSelectionNotice] = useState("");
   const [status, setStatus] = useState("");
@@ -36,7 +38,7 @@ export default function Uploads() {
   const selectedEvent =
     eligibleEvents.find((event) => event.id === eventId) ?? eligibleEvents[0];
   const selected = selectedEvent?.id || "";
-  const uploadsTable = useInfiniteScroll(uploads, "Recent upload records");
+  const uploadsTable = usePagination(uploads, "Recent upload records");
 
   async function start() {
     if (!selected || !files.length || isUploading) return;
@@ -84,7 +86,7 @@ export default function Uploads() {
       <div className="page-head">
         <div>
           <p className="eyebrow">Object storage</p>
-          <h2>Event photo uploads</h2>
+          <h1>Event photo uploads</h1>
           <p>
             Add event photos, follow face processing, then approve private
             gallery emails.
@@ -103,8 +105,9 @@ export default function Uploads() {
             </div>
           </div>
           <div className="field">
-            <label>Destination event</label>
+            <label htmlFor="uploads-select-1">Destination event</label>
             <Select
+              id="uploads-select-1"
               value={selected}
               onValueChange={setEventId}
               disabled={!eligibleEvents.length || isUploading}
@@ -221,16 +224,13 @@ export default function Uploads() {
             </p>
           </div>
         </div>
-        <div
-          className="table-wrap infinite-scroll"
-          {...uploadsTable.scrollProps}
-        >
+        <PaginatedRegion className="table-wrap" pagination={uploadsTable}>
           <table>
             <thead>
               <tr>
                 <th>Photo</th>
                 <th>Event</th>
-                <th>Size</th>
+                <th className="numeric">Size</th>
                 <th>Uploaded</th>
                 <th>Status</th>
               </tr>
@@ -240,8 +240,8 @@ export default function Uploads() {
                 <tr key={row.id}>
                   <td>{row.filename}</td>
                   <td>{row.event}</td>
-                  <td>{size(row.sizeBytes)}</td>
-                  <td>{new Date(row.uploadedAt).toLocaleString()}</td>
+                  <td className="numeric">{size(row.sizeBytes)}</td>
+                  <td>{formatDateTime(row.uploadedAt)}</td>
                   <td>
                     <Badge status={row.status} />
                   </td>
@@ -252,7 +252,7 @@ export default function Uploads() {
           {!uploads.length ? (
             <p className="empty-note">No photos uploaded yet.</p>
           ) : null}
-        </div>
+        </PaginatedRegion>
       </section>
     </div>
   );

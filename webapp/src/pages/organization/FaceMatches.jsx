@@ -1,24 +1,27 @@
-import { useMemo, useState } from "react";
+import { formatDateTime } from "../../lib/formatDate";
+import useListQuery from "../../hooks/useListQuery";
+import PaginatedRegion from "../../components/PaginatedRegion";
+import { useMemo } from "react";
 import Badge from "../../components/Badge";
 import Icon from "../../components/Icon";
 import StatCard from "../../components/StatCard";
 import { usePlatform } from "../../context/PlatformContext";
-import useInfiniteScroll from "../../hooks/useInfiniteScroll";
+import usePagination from "../../hooks/usePagination";
 export default function FaceMatches({ embedded = false }) {
   const { matches, matchTotal, matchStats } = usePlatform();
-  const [filter, setFilter] = useState("all");
+  const [filter, setFilter] = useListQuery("status", "all");
   const visible = useMemo(
     () => matches.filter((row) => filter === "all" || row.state === filter),
     [filter, matches],
   );
-  const matchesTable = useInfiniteScroll(visible, "Face match records");
+  const matchesTable = usePagination(visible, "Face match records");
   const stats = matchStats ?? {};
   return (
     <div className={embedded ? "face-matches-section" : "page"}>
       <div className={embedded ? "section-head" : "page-head"}>
         <div>
           <p className="eyebrow">Identity results</p>
-          {embedded ? <h3>Face matches</h3> : <h2>Face matches</h2>}
+          {embedded ? <h3>Face matches</h3> : <h1>Face matches</h1>}
           <p>
             Only matches that pass the strict automatic confidence policy enter
             private galleries.
@@ -60,7 +63,6 @@ export default function FaceMatches({ embedded = false }) {
               className={filter === value ? "active" : ""}
               onClick={() => {
                 setFilter(value);
-                matchesTable.reset();
               }}
             >
               {label}
@@ -72,10 +74,7 @@ export default function FaceMatches({ embedded = false }) {
           {(matchTotal ?? matches.length).toLocaleString()} match records
         </span>
       </div>
-      <div
-        className="card table-wrap infinite-scroll"
-        {...matchesTable.scrollProps}
-      >
+      <PaginatedRegion className="card table-wrap" pagination={matchesTable}>
         <table>
           <thead>
             <tr>
@@ -115,7 +114,7 @@ export default function FaceMatches({ embedded = false }) {
                       : "Below threshold"}
                   </Badge>
                 </td>
-                <td>{new Date(row.matchedAt).toLocaleString()}</td>
+                <td>{formatDateTime(row.matchedAt)}</td>
               </tr>
             ))}
           </tbody>
@@ -123,7 +122,7 @@ export default function FaceMatches({ embedded = false }) {
         {!visible.length ? (
           <p className="empty-note">No matches in this confidence tier.</p>
         ) : null}
-      </div>
+      </PaginatedRegion>
     </div>
   );
 }

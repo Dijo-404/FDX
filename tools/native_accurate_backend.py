@@ -13,10 +13,14 @@ import time
 from functools import lru_cache
 from pathlib import Path
 
+# OpenCV reads this limit at import time, before allocating a decoded image.
+os.environ.setdefault("OPENCV_IO_MAX_IMAGE_PIXELS", os.environ.get("MAX_IMAGE_PIXELS", "100000000"))
+
 import cv2
 import numpy as np
 import onnxruntime as ort
 from flask import Flask, jsonify, request
+from werkzeug.exceptions import RequestEntityTooLarge
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL_ROOT = Path(os.environ.get("MODELS_ROOT", ROOT / "face-processing" / "models"))
@@ -36,6 +40,9 @@ CROPPED_LOW_CONTRAST = 36.0
 DETECTOR_VERSION = "insightface.FaceDetector@retinaface_r50_v1"
 CALCULATOR_VERSION = "adaface.Calculator@ir101-ms1mv2"
 INFERENCE_LOCK = threading.Lock()
+INFERENCE_THREADS = max(1, int(os.environ.get("ML_INFERENCE_THREADS", str(min(4, os.cpu_count() or 1)))))
+MAX_MEDIA_FILE_BYTES = max(1, int(os.environ.get("MAX_MEDIA_FILE_BYTES", str(100 * 1024**2))))
+cv2.setNumThreads(1)
 
 ARCFACE_TEMPLATE = np.array(
     [
@@ -91,6 +98,8 @@ def _create_session(model_path: Path, providers):
     if not model_path.is_file():
         raise FileNotFoundError(f"Missing model: {model_path}")
     options = ort.SessionOptions()
+    options.intra_op_num_threads = INFERENCE_THREADS
+    options.inter_op_num_threads = 1
     options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
     return ort.InferenceSession(str(model_path), sess_options=options, providers=providers)
 
@@ -408,8 +417,16 @@ def _read_uploaded_image() -> np.ndarray:
     uploaded = request.files.get("file")
     if uploaded is None:
         raise ValueError("No file was attached")
-    encoded = np.frombuffer(uploaded.read(), dtype=np.uint8)
-    image = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
+    content = uploaded.read(MAX_MEDIA_FILE_BYTES + 1)
+    if len(content) > MAX_MEDIA_FILE_BYTES:
+        raise RequestEntityTooLarge()
+    encoded = np.frombuffer(content, dtype=np.uint8)
+    if not encoded.size:
+        raise ValueError("Image is empty")
+    try:
+        image = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
+    except cv2.error as exc:
+        raise ValueError("Image cannot be decoded within the configured limits") from exc
     if image is None:
         raise ValueError("Image has incorrect format or is broken")
     return image
@@ -420,6 +437,11 @@ def _plugin_names() -> set[str]:
 
 
 app = Flask("fdx-native-accurate-backend")
+app.config.update(
+    MAX_CONTENT_LENGTH=MAX_MEDIA_FILE_BYTES + 1024**2,
+    MAX_FORM_MEMORY_SIZE=64 * 1024,
+    MAX_FORM_PARTS=8,
+)
 
 
 @app.get("/healthcheck")
@@ -470,7 +492,6 @@ def status():
 @app.post("/find_faces")
 def find_faces():
     try:
-        image = _read_uploaded_image()
         threshold = float(request.args.get("det_prob_threshold", DEFAULT_DETECTION_THRESHOLD))
         if not 0 <= threshold <= 1:
             raise ValueError("Detection threshold must be between 0 and 1")
@@ -478,7 +499,12 @@ def find_faces():
         if input_mode not in {"standard", "cropped"}:
             raise ValueError("input_mode must be standard or cropped")
         requested_plugins = _plugin_names()
+        limit = int(request.args.get("limit", "0") or 0)
+        if limit < 0:
+            raise ValueError("Face limit must not be negative")
         with INFERENCE_LOCK:
+            # Decode one request at a time to bound peak image memory usage.
+            image = _read_uploaded_image()
             started = time.perf_counter()
             if input_mode == "cropped":
                 detections, landmarks, embedding_image, coordinate_scale, preprocessing = _detect_cropped(
@@ -494,6 +520,8 @@ def find_faces():
                 return jsonify(message="No face is found in the given image"), 400
 
             order = np.argsort(-((detections[:, 2] - detections[:, 0]) * (detections[:, 3] - detections[:, 1])))
+            if limit:
+                order = order[:limit]
             results = []
             for index in order:
                 detection = detections[index]
@@ -510,6 +538,12 @@ def find_faces():
                         "x_max": x_max,
                         "y_max": y_max,
                         "probability": float(detection[4]),
+                    },
+                    "landmarks": {
+                        name: {"x": float(point[0] / coordinate_scale), "y": float(point[1] / coordinate_scale)}
+                        for name, point in zip(
+                            ("left_eye", "right_eye", "nose", "left_mouth", "right_mouth"), landmarks[index]
+                        )
                     },
                     "execution_time": {"detector": detector_ms // len(detections)},
                 }
@@ -530,15 +564,14 @@ def find_faces():
         plugins = {"detector": DETECTOR_VERSION}
         if "calculator" in requested_plugins:
             plugins["calculator"] = CALCULATOR_VERSION
-        limit = int(request.args.get("limit", "0") or 0)
-        if limit > 0:
-            results = results[:limit]
         return jsonify(plugins_versions=plugins, result=results)
+    except RequestEntityTooLarge:
+        return jsonify(message="Image exceeds the upload size limit"), 413
     except ValueError as exc:
         return jsonify(message=f"400 Bad Request: {exc}"), 400
-    except Exception as exc:
+    except Exception:
         app.logger.exception("Face processing failed")
-        return jsonify(message=f"Face processing failed: {exc}"), 500
+        return jsonify(message="Face processing failed"), 500
 
 
 def _warm_up() -> None:

@@ -4,7 +4,9 @@ import hashlib
 import io
 import logging
 import os
+import shutil
 import socket
+import tempfile
 import time
 import zipfile
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -17,7 +19,7 @@ from sqlalchemy import delete, func, select
 
 from .config import settings
 from .database import SessionLocal
-from .face_index import decide_match, index_detection, prepare_photo_reindex
+from .face_index import decide_match, finish_photo_reindex, index_detection, prepare_photo_reindex, validate_embedding
 from .integrations import dispatch_email, ml_faces, publish_event, queue_email, storage
 from .main import audit, bootstrap
 from .models import (
@@ -37,12 +39,13 @@ from .models import (
     RefreshSession,
     StorageReservation,
     StorageUsageLedger,
+    UniqueFace,
     UploadBatch,
     User,
     UserRole,
     utcnow,
 )
-from .workflow import event_media_readiness
+from .workflow import ACTIVE_JOB_STATUSES, READY_PHOTO_STATUSES, finalize_event_processing
 
 WORKER_NAME = f"ml-{socket.gethostname()}-{os.getpid()}"
 logger = logging.getLogger("fdx.worker")
@@ -89,65 +92,107 @@ def process_gallery_export(job_id: str) -> None:
         item.status = "PROCESSING"
         db.commit()
         try:
-            matches = db.scalars(
-                select(FaceMatch).where(
-                    FaceMatch.event_id == item.event_id,
-                    FaceMatch.participant_id == item.participant_id,
-                    FaceMatch.state == "high",
-                )
-            ).all()
-            permitted_photos = {match.detection.photo.id: match.detection.photo for match in matches}
+            permitted_photos = {
+                photo.id: photo
+                for photo in db.scalars(
+                    select(Photo)
+                    .join(FaceDetection, FaceDetection.photo_id == Photo.id)
+                    .join(FaceMatch, FaceMatch.detection_id == FaceDetection.id)
+                    .where(
+                        FaceMatch.event_id == item.event_id,
+                        FaceMatch.participant_id == item.participant_id,
+                        FaceMatch.state == "high",
+                    )
+                    .distinct()
+                ).all()
+            }
             if item.photo_ids is None:
                 photos = list(permitted_photos.values())
             else:
                 photos = [permitted_photos[photo_id] for photo_id in item.photo_ids if photo_id in permitted_photos]
                 if len(photos) != len(item.photo_ids):
                     raise ValueError("One or more selected gallery photos are no longer available")
-            archive = io.BytesIO()
-            with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as bundle:
-                for index, photo in enumerate(photos, start=1):
-                    content, _ = storage.read(photo.storage_key)
-                    filename = os.path.basename(photo.filename).replace("..", "_") or f"photo-{index}.jpg"
-                    bundle.writestr(f"{index:04d}-{photo.id[:8]}-{filename}", content)
-            content = archive.getvalue()
-            db.refresh(job)
-            if job.status == "CANCEL_REQUESTED":
-                job.status = "CANCELLED"
-                job.completed_at = utcnow()
-                item.status = "CANCELLED"
-                db.commit()
-                return
-            organization = db.get(Organization, item.organization_id)
-            if organization.storage_used_bytes + len(content) > organization.storage_limit_bytes:
-                raise ValueError("Organization storage quota would be exceeded by the gallery export")
-            key = f"organizations/{item.organization_id}/events/{item.event_id}/exports/{item.id}.zip"
-            storage.put(key, content, "application/zip")
-            item.storage_key = key
-            item.size_bytes = len(content)
-            item.status = "READY"
-            item.completed_at = utcnow()
-            item.error = None
-            organization.storage_used_bytes += len(content)
-            db.add(
-                StorageUsageLedger(
-                    organization_id=item.organization_id,
-                    event_id=item.event_id,
-                    operation="ADD",
-                    bytes=len(content),
+            # TemporaryFile always stores the archive on disk. Images and the
+            # final upload use fixed chunks, so memory does not grow with ZIP size.
+            with tempfile.TemporaryFile(mode="w+b") as archive:
+                with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as bundle:
+                    for index, photo in enumerate(photos, start=1):
+                        filename = os.path.basename(photo.filename).replace("..", "_") or f"photo-{index}.jpg"
+                        name = f"{index:04d}-{photo.id[:8]}-{filename}"
+                        with (
+                            storage.open_read(photo.storage_key) as source,
+                            bundle.open(name, "w", force_zip64=True) as target,
+                        ):
+                            shutil.copyfileobj(source, target, length=1024 * 1024)
+                archive_size = archive.tell()
+                archive.seek(0)
+                db.scalar(select(Event).where(Event.id == item.event_id).with_for_update())
+                authorized_ids = set(
+                    db.scalars(
+                        select(FaceDetection.photo_id)
+                        .join(FaceMatch, FaceMatch.detection_id == FaceDetection.id)
+                        .where(
+                            FaceMatch.event_id == item.event_id,
+                            FaceMatch.participant_id == item.participant_id,
+                            FaceMatch.state == "high",
+                        )
+                    ).all()
                 )
-            )
-            job.status = "completed"
-            job.progress = 100
-            job.progress_current = 100
-            job.completed_at = utcnow()
-            job.heartbeat_at = utcnow()
-            db.commit()
+                if not {photo.id for photo in photos}.issubset(authorized_ids):
+                    raise PermanentJobError("Gallery access changed while the export was being prepared")
+                db.refresh(job)
+                if job.status == "CANCEL_REQUESTED":
+                    job.status = "CANCELLED"
+                    job.completed_at = utcnow()
+                    item.status = "CANCELLED"
+                    db.commit()
+                    return
+                organization = db.scalar(
+                    select(Organization)
+                    .where(Organization.id == item.organization_id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+                reserved = (
+                    db.scalar(
+                        select(func.coalesce(func.sum(StorageReservation.bytes), 0)).where(
+                            StorageReservation.organization_id == item.organization_id,
+                            StorageReservation.status == "RESERVED",
+                            StorageReservation.expires_at > utcnow(),
+                        )
+                    )
+                    or 0
+                )
+                if organization.storage_used_bytes + reserved + archive_size > organization.storage_limit_bytes:
+                    raise ValueError("Organization storage quota would be exceeded by the gallery export")
+                key = f"organizations/{item.organization_id}/events/{item.event_id}/exports/{item.id}.zip"
+                storage.put_file(key, archive, "application/zip")
+                item.storage_key = key
+                item.size_bytes = archive_size
+                item.status = "READY"
+                item.completed_at = utcnow()
+                item.error = None
+                organization.storage_used_bytes += archive_size
+                db.add(
+                    StorageUsageLedger(
+                        organization_id=item.organization_id,
+                        event_id=item.event_id,
+                        operation="ADD",
+                        bytes=archive_size,
+                    )
+                )
+                job.status = "completed"
+                job.progress = 100
+                job.progress_current = 100
+                job.completed_at = utcnow()
+                job.heartbeat_at = utcnow()
+                db.commit()
         except Exception as exc:
             db.rollback()
             job = db.get(ProcessingJob, job_id)
             item = db.scalar(select(GalleryExport).where(GalleryExport.processing_job_id == job_id))
             retry_delays = [0, 30, 120, 600, 1800]
-            retryable = bool(job and job.attempt < job.max_attempts)
+            retryable = bool(job and not isinstance(exc, PermanentJobError) and job.attempt < job.max_attempts)
             if job:
                 job.status = "RETRY_SCHEDULED" if retryable else "DEAD_LETTERED"
                 job.error = str(exc)
@@ -190,14 +235,35 @@ def process_job(job_id: str) -> None:
             return
         if job.next_attempt_at and job.next_attempt_at > utcnow():
             return
+        photo = db.scalar(select(Photo).where(Photo.id == job.photo_id).with_for_update(skip_locked=True))
+        if not photo:
+            return
+        if photo.processing_status.lower() in READY_PHOTO_STATUSES:
+            job.status = "completed"
+            job.progress = job.progress_current = 100
+            job.completed_at = utcnow()
+            job.error = None
+            job.next_attempt_at = None
+            db.commit()
+            return
+        if db.scalar(
+            select(ProcessingJob.id)
+            .where(
+                ProcessingJob.photo_id == photo.id,
+                ProcessingJob.id != job.id,
+                ProcessingJob.status.in_(["processing", "CANCEL_REQUESTED"]),
+            )
+            .limit(1)
+        ):
+            return
         job.status = "processing"
         job.progress = 10
         job.progress_current = 10
         job.attempt += 1
+        claimed_attempt = job.attempt
         job.worker = WORKER_NAME
         job.started_at = utcnow()
         job.heartbeat_at = utcnow()
-        photo = db.get(Photo, job.photo_id)
         photo.processing_status = "processing"
         db.commit()
         logger.info("Started %s job %s for media %s", job.job_type, job.id, photo.id)
@@ -223,6 +289,7 @@ def process_job(job_id: str) -> None:
                     detected_type,
                 )
                 photo.content_type = detected_type
+            new_thumbnail = None
             if not photo.thumbnail_storage_key:
                 with Image.open(io.BytesIO(content)) as source:
                     thumbnail = ImageOps.exif_transpose(source).convert("RGB")
@@ -233,10 +300,49 @@ def process_job(job_id: str) -> None:
                 thumbnail_key = (
                     f"organizations/{job.organization_id}/events/{job.event_id}/media/thumbnails/{photo.id}.webp"
                 )
+                new_thumbnail = (thumbnail_key, thumbnail_content)
+            results = ml_faces(content, photo.filename, detected_type)
+            # All event mutations use the same lock order as upload/approval.
+            event = db.scalar(select(Event).where(Event.id == job.event_id).with_for_update())
+            db.refresh(job)
+            if (
+                job.attempt != claimed_attempt
+                or job.worker != WORKER_NAME
+                or job.status not in {"processing", "CANCEL_REQUESTED"}
+            ):
+                return
+            if job.status == "CANCEL_REQUESTED":
+                job.status = "CANCELLED"
+                job.completed_at = utcnow()
+                photo.processing_status = "uploaded"
+                db.commit()
+                return
+            if new_thumbnail:
+                thumbnail_key, thumbnail_content = new_thumbnail
+                organization = db.scalar(
+                    select(Organization)
+                    .where(Organization.id == job.organization_id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+                reserved = (
+                    db.scalar(
+                        select(func.coalesce(func.sum(StorageReservation.bytes), 0)).where(
+                            StorageReservation.organization_id == job.organization_id,
+                            StorageReservation.status == "RESERVED",
+                            StorageReservation.expires_at > utcnow(),
+                        )
+                    )
+                    or 0
+                )
+                if (
+                    organization.storage_used_bytes + reserved + len(thumbnail_content)
+                    > organization.storage_limit_bytes
+                ):
+                    raise PermanentJobError("Organization storage quota would be exceeded by photo thumbnail")
                 storage.put(thumbnail_key, thumbnail_content, "image/webp")
                 photo.thumbnail_storage_key = thumbnail_key
                 photo.thumbnail_size_bytes = len(thumbnail_content)
-                organization = db.get(Organization, job.organization_id)
                 organization.storage_used_bytes += len(thumbnail_content)
                 db.add(
                     StorageUsageLedger(
@@ -247,14 +353,6 @@ def process_job(job_id: str) -> None:
                         bytes=len(thumbnail_content),
                     )
                 )
-            results = ml_faces(content, photo.filename, detected_type)
-            db.refresh(job)
-            if job.status == "CANCEL_REQUESTED":
-                job.status = "CANCELLED"
-                job.completed_at = utcnow()
-                photo.processing_status = "uploaded"
-                db.commit()
-                return
             enrollments = db.scalars(
                 select(FaceEnrollment)
                 .join(Participant)
@@ -262,11 +360,15 @@ def process_job(job_id: str) -> None:
                     Participant.event_id == job.event_id,
                     FaceEnrollment.status == "valid",
                     FaceEnrollment.deleted_at.is_(None),
+                    FaceEnrollment.expires_at.is_(None) | (FaceEnrollment.expires_at > utcnow()),
+                    FaceEnrollment.model_name == "adaface-ir101-ms1mv2",
+                    FaceEnrollment.model_version == settings.embedder_model_version,
                 )
             ).all()
             unique_faces = prepare_photo_reindex(db, job.event_id, photo.id)
             photo_links = {}
             for face_index, result in enumerate(results):
+                validate_embedding(result["embedding"])
                 box = result["box"]
                 face_width = max(0, int(box.get("x_max", 0) - box.get("x_min", 0)))
                 face_height = max(0, int(box.get("y_max", 0) - box.get("y_min", 0)))
@@ -289,6 +391,7 @@ def process_job(job_id: str) -> None:
                     face_height=face_height,
                     embedding=result["embedding"],
                     embedding_vector=result["embedding"],
+                    embedding_model_version=settings.embedder_model_version,
                     detector_confidence=probability,
                     quality_class=quality_class,
                     model_name="retinaface-r50",
@@ -320,7 +423,10 @@ def process_job(job_id: str) -> None:
                         threshold_profile_version=settings.threshold_profile_version,
                     )
                 )
+            finish_photo_reindex(db, unique_faces)
             job.status = "completed"
+            job.error = None
+            job.next_attempt_at = None
             job.progress = 100
             job.progress_current = 100
             job.completed_at = utcnow()
@@ -343,47 +449,18 @@ def process_job(job_id: str) -> None:
             )
             db.flush()
             event = db.scalar(select(Event).where(Event.id == job.event_id).with_for_update())
-            total_photos, ready_photos = event_media_readiness(db, job.event_id)
-            if total_photos > 0 and ready_photos == total_photos:
-                event.status = "ready"
-                participant_ids = db.scalars(
-                    select(FaceMatch.participant_id)
-                    .where(
-                        FaceMatch.event_id == event.id,
-                        FaceMatch.participant_id.is_not(None),
-                        FaceMatch.state == "high",
-                    )
-                    .distinct()
-                ).all()
-                for participant_id in participant_ids:
-                    if not db.scalar(
-                        select(Delivery).where(
-                            Delivery.event_id == event.id,
-                            Delivery.participant_id == participant_id,
-                        )
-                    ):
-                        db.add(
-                            Delivery(
-                                organization_id=job.organization_id,
-                                event_id=event.id,
-                                participant_id=participant_id,
-                                gallery_token_hash=os.urandom(32).hex(),
-                                status="ready",
-                                expires_at=datetime.combine(event.expires_at, datetime.min.time(), timezone.utc),
-                            )
-                        )
-                audit(
-                    db,
-                    None,
-                    "Event processing completed",
-                    event.name,
-                    organization_id=job.organization_id,
-                )
+            finalize_event_processing(db, event)
             db.commit()
             logger.info("Completed job %s with %s detected faces", job.id, len(results))
         except Exception as exc:
             db.rollback()
             job = db.get(ProcessingJob, job_id)
+            if job and (
+                job.attempt != claimed_attempt
+                or job.worker != WORKER_NAME
+                or job.status not in {"processing", "CANCEL_REQUESTED"}
+            ):
+                return
             photo = db.get(Photo, job.photo_id) if job else None
             if job:
                 retry_delays = [0, 30, 120, 600, 1800]
@@ -427,6 +504,8 @@ def process_job(job_id: str) -> None:
 
 
 def run_retention() -> None:
+    from .v2 import lock_participant_enrollment
+
     with SessionLocal() as db:
         expired_exports = db.scalars(
             select(GalleryExport).where(
@@ -435,8 +514,18 @@ def run_retention() -> None:
             )
         ).all()
         for item in expired_exports:
+            db.scalar(select(Event.id).where(Event.id == item.event_id).with_for_update())
+            db.refresh(item)
+            if not item.storage_key:
+                db.commit()
+                continue
             storage.delete(item.storage_key)
-            organization = db.get(Organization, item.organization_id)
+            organization = db.scalar(
+                select(Organization)
+                .where(Organization.id == item.organization_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
             if organization:
                 organization.storage_used_bytes = max(0, organization.storage_used_bytes - item.size_bytes)
             db.add(
@@ -450,6 +539,7 @@ def run_retention() -> None:
             item.storage_key = None
             item.size_bytes = 0
             item.status = "EXPIRED"
+            db.commit()
         expired_organizations = db.scalars(
             select(Organization).where(
                 Organization.expires_at < datetime.now(timezone.utc).date(),
@@ -470,13 +560,25 @@ def run_retention() -> None:
                 organization.name,
                 organization_id=organization.id,
             )
+        db.commit()
         expired_events = db.scalars(
             select(Event).where(
-                (Event.expires_at <= date.today()) | (Event.status.in_(["DELETION_PENDING", "deletion_pending"])),
-                Event.status.notin_(["expired", "DELETED"]),
+                (Event.expires_at < date.today()) | (Event.status.in_(["DELETION_PENDING", "deletion_pending"])),
+                Event.status.notin_(["expired", "DELETED"])
+                | select(UniqueFace.id).where(UniqueFace.event_id == Event.id).exists(),
             )
         ).all()
         for event in expired_events:
+            for participant_id in db.scalars(
+                select(Participant.id).where(Participant.event_id == event.id).order_by(Participant.id)
+            ).all():
+                lock_participant_enrollment(db, participant_id)
+            event = db.scalar(
+                select(Event).where(Event.id == event.id).with_for_update().execution_options(populate_existing=True)
+            )
+            if event.expires_at >= date.today() and event.status.upper() != "DELETION_PENDING":
+                db.commit()
+                continue
             deletion_requested = event.status.upper() == "DELETION_PENDING"
             photos = db.scalars(select(Photo).where(Photo.event_id == event.id)).all()
             released = sum(photo.size_bytes + photo.thumbnail_size_bytes for photo in photos)
@@ -516,7 +618,13 @@ def run_retention() -> None:
                     delete(FaceEnrollment).where(FaceEnrollment.id.in_([enrollment.id for enrollment in enrollments]))
                 )
             db.execute(delete(Participant).where(Participant.event_id == event.id))
-            organization = db.get(Organization, event.organization_id)
+            db.execute(delete(UniqueFace).where(UniqueFace.event_id == event.id))
+            organization = db.scalar(
+                select(Organization)
+                .where(Organization.id == event.organization_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
             organization.storage_used_bytes = max(0, organization.storage_used_bytes - released)
             db.add(
                 StorageUsageLedger(
@@ -534,6 +642,7 @@ def run_retention() -> None:
                 f"{event.name}: {len(photos)} photos removed",
                 organization_id=event.organization_id,
             )
+            db.commit()
         db.flush()
         deleting_organizations = db.scalars(select(Organization).where(Organization.status == "deletion_pending")).all()
         for organization in deleting_organizations:
@@ -613,6 +722,7 @@ def main() -> None:
             run_retention()
             last_retention = now
         if now - last_email_poll > settings.email_poll_seconds:
+            finalize_ready_events()
             retry_failed_emails()
             last_email_poll = now
         if now - last_outbox_poll > 2:
@@ -666,21 +776,121 @@ def main() -> None:
             consumer = None
 
 
-def retry_failed_emails() -> None:
+def finalize_ready_events() -> None:
+    """Recover completion after cancellation, late enrollment, or a worker restart."""
     with SessionLocal() as db:
-        pending = db.scalars(
-            select(EmailOutbox)
+        missing_gallery = (
+            select(FaceMatch.id)
+            .join(Participant, Participant.id == FaceMatch.participant_id)
             .where(
-                EmailOutbox.status == "failed",
-                EmailOutbox.attempts < settings.email_max_attempts,
-                EmailOutbox.next_attempt_at <= utcnow(),
+                Participant.enrollment_status == "verified",
+                FaceMatch.event_id == Event.id,
+                FaceMatch.participant_id.is_not(None),
+                FaceMatch.state == "high",
+                ~select(Delivery.id)
+                .where(Delivery.event_id == Event.id, Delivery.participant_id == FaceMatch.participant_id)
+                .correlate(Event, FaceMatch)
+                .exists(),
             )
-            .order_by(EmailOutbox.next_attempt_at)
-            .limit(25)
+            .exists()
+        )
+        unsent_gallery = (
+            select(Delivery.id)
+            .where(
+                Delivery.event_id == Event.id,
+                Delivery.status == "ready",
+                Delivery.expires_at > utcnow(),
+                select(Participant.id)
+                .where(Participant.id == Delivery.participant_id, Participant.enrollment_status == "verified")
+                .exists(),
+                select(FaceMatch.id)
+                .where(FaceMatch.participant_id == Delivery.participant_id, FaceMatch.state == "high")
+                .exists(),
+                ~select(EmailOutbox.id).where(EmailOutbox.delivery_id == Delivery.id).exists(),
+            )
+            .exists()
+        )
+        event_ids = db.scalars(
+            select(Event.id)
+            .where(
+                Event.expires_at >= date.today(),
+                Event.status.notin_(
+                    ["EXPIRED", "expired", "ARCHIVED", "DELETED", "DELETION_PENDING", "deletion_pending"]
+                ),
+                (Event.status.in_(["PROCESSING", "UPLOADING", "ready"]))
+                | (
+                    (Event.status == "DELIVERING")
+                    & ~select(Delivery.id).where(Delivery.event_id == Event.id, Delivery.status == "queued").exists()
+                )
+                | (Event.auto_send_gallery & (missing_gallery | unsent_gallery)),
+                select(Photo.id).where(Photo.event_id == Event.id).exists(),
+                ~select(Photo.id)
+                .where(Photo.event_id == Event.id, func.lower(Photo.processing_status).notin_(READY_PHOTO_STATUSES))
+                .exists(),
+                ~select(UploadBatch.id)
+                .where(
+                    UploadBatch.event_id == Event.id, UploadBatch.status.notin_(["COMPLETE", "CANCELLED", "EXPIRED"])
+                )
+                .exists(),
+                ~select(ProcessingJob.id)
+                .where(
+                    ProcessingJob.event_id == Event.id,
+                    ProcessingJob.photo_id.is_not(None),
+                    func.lower(ProcessingJob.status).in_(ACTIVE_JOB_STATUSES),
+                )
+                .exists(),
+            )
+            .order_by(Event.created_at, Event.id)
+            .limit(100)
         ).all()
-        for item in pending:
-            dispatch_email(db, item)
-        db.commit()
+    for event_id in event_ids:
+        with SessionLocal() as db:
+            event = db.scalar(select(Event).where(Event.id == event_id).with_for_update(skip_locked=True))
+            if event:
+                finalize_event_processing(db, event)
+                db.commit()
+
+
+def retry_failed_emails() -> None:
+    due = (
+        (EmailOutbox.status == "queued")
+        & (EmailOutbox.next_attempt_at.is_(None) | (EmailOutbox.next_attempt_at <= utcnow()))
+    ) | (
+        (EmailOutbox.status == "failed")
+        & (EmailOutbox.attempts < settings.email_max_attempts)
+        & (EmailOutbox.next_attempt_at <= utcnow())
+    )
+    with SessionLocal() as db:
+        pending_ids = db.scalars(
+            select(EmailOutbox.id)
+            .where(due)
+            .order_by(EmailOutbox.last_attempt_at.asc().nullsfirst(), EmailOutbox.created_at)
+            .limit(100)
+        ).all()
+    for item_id in pending_ids:
+        with SessionLocal() as db:
+            item = db.get(EmailOutbox, item_id)
+            if not item:
+                continue
+            # Serialize with upload/approval before claiming the mail, avoiding
+            # a lock inversion between event finalization and email dispatch.
+            if item.delivery_id:
+                event_id = db.scalar(select(Delivery.event_id).where(Delivery.id == item.delivery_id))
+                if not db.scalar(select(Event).where(Event.id == event_id).with_for_update(skip_locked=True)):
+                    continue
+            item = db.scalar(
+                select(EmailOutbox)
+                .where(EmailOutbox.id == item_id, due)
+                .with_for_update(skip_locked=True)
+                .execution_options(populate_existing=True)
+            )
+            if item:
+                attempts_before = item.attempts
+                dispatch_email(db, item)
+                if item.attempts == attempts_before and item.status in {"queued", "failed"}:
+                    # Paused galleries must not monopolize the first page of work.
+                    item.next_attempt_at = utcnow() + timedelta(seconds=60)
+                db.commit()
 
 
 def send_scheduled_notifications() -> None:
@@ -771,12 +981,6 @@ def pending_job_ids(limit: int = 10) -> list[str]:
                 .limit(limit)
             ).all()
         )
-
-
-def process_pending_jobs(limit: int = 10) -> None:
-    """Synchronously drain fallback jobs (kept for maintenance and tests)."""
-    for job_id in pending_job_ids(limit):
-        process_job(job_id)
 
 
 def publish_outbox_events() -> None:

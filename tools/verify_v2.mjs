@@ -257,7 +257,11 @@ const enrollment = await call(
 );
 if (enrollment.data.embedding_dimension !== 512)
   throw new Error("Enrollment embedding was not 512-dimensional");
-await call(`/public/enrollment/${enrollmentToken}`, { expected: 404 });
+// The participant can revisit the consented enrollment page to see matches
+// and update their selfie until the enrollment link expires.
+const enrolledPage = await call(`/public/enrollment/${enrollmentToken}`);
+if (enrolledPage.data.status !== "verified")
+  throw new Error("Enrollment page did not retain the verified state");
 
 await call(`/events/${eventId}/close-enrollment`, {
   method: "POST",
@@ -372,6 +376,27 @@ const cancelledJob = await call(
 );
 if (cancelledJob.data.status !== "CANCELLED")
   throw new Error("Cancelled job did not reach CANCELLED state");
+await call(`/events/${eventId}/galleries/build`, {
+  method: "POST",
+  token: tenantA.token,
+  expected: 409,
+});
+// Cancellation leaves an unfinished photo. Finish a fresh processing attempt
+// before approving galleries; cancelled work must never bypass the gate.
+await call(`/events/${eventId}/media/${acceptedMatch.media_id}/reprocess`, {
+  method: "POST",
+  token: tenantA.token,
+  expected: 202,
+});
+for (let attempt = 0; attempt < 60; attempt += 1) {
+  processing = await call(`/events/${eventId}/processing`, {
+    token: tenantA.token,
+  });
+  if (processing.data.progress_percent === 100) break;
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+}
+if (processing.data.progress_percent !== 100)
+  throw new Error("Processing did not recover after cancellation");
 const galleryBuild = await call(`/events/${eventId}/galleries/build`, {
   method: "POST",
   token: tenantA.token,

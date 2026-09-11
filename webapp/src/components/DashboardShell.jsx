@@ -1,4 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
+import PageState from "./PageState";
+import { usePlatform } from "../context/PlatformContext";
 import * as Popover from "@radix-ui/react-popover";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
@@ -6,18 +9,19 @@ import Icon from "./Icon";
 import "./DashboardShell.css";
 
 function SidebarLogo() {
+  const logoId = useId();
   return (
     <svg
       className="shell-logo-image"
       viewBox="157 320 1250 382"
       role="img"
-      aria-labelledby="sidebar-logo-title sidebar-logo-description"
+      aria-labelledby={`${logoId}-title ${logoId}-description`}
     >
-      <title id="sidebar-logo-title">FDX</title>
-      <desc id="sidebar-logo-description">FDX face delivery platform logo</desc>
+      <title id={`${logoId}-title`}>FDX</title>
+      <desc id={`${logoId}-description`}>FDX face delivery platform logo</desc>
       <defs>
         <filter
-          id="sidebar-logo-light"
+          id={`${logoId}-light`}
           x="-10%"
           y="-20%"
           width="120%"
@@ -30,7 +34,7 @@ function SidebarLogo() {
           <feFlood floodColor="#f5f7ff" result="light-color" />
           <feComposite in="light-color" in2="clean-alpha" operator="in" />
         </filter>
-        <clipPath id="sidebar-logo-accents">
+        <clipPath id={`${logoId}-accents`}>
           <rect x="432" y="390" width="45" height="46" rx="11" />
           <rect x="386" y="437" width="44" height="43" rx="11" />
           <rect x="444" y="465" width="93" height="91" rx="18" />
@@ -43,13 +47,13 @@ function SidebarLogo() {
         href="/fdx-logo.png"
         width="1536"
         height="1024"
-        filter="url(#sidebar-logo-light)"
+        filter={`url(#${logoId}-light)`}
       />
       <image
         href="/fdx-logo.png"
         width="1536"
         height="1024"
-        clipPath="url(#sidebar-logo-accents)"
+        clipPath={`url(#${logoId}-accents)`}
       />
     </svg>
   );
@@ -57,10 +61,12 @@ function SidebarLogo() {
 
 export default function DashboardShell({ navItems, roleLabel, title }) {
   const { user, logout } = useAuth();
+  const { loading, error, refresh, lastUpdated, hasLoaded } = usePlatform();
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const [navOpen, setNavOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const mobileNavTrigger = useRef(null);
   const hoverOpenTimer = useRef(null);
   const hoverCloseTimer = useRef(null);
   const openedByHover = useRef(false);
@@ -113,55 +119,103 @@ export default function DashboardShell({ navItems, roleLabel, title }) {
   }
 
   useEffect(() => () => clearHoverTimers(), []);
+  useEffect(() => {
+    const screen = window.matchMedia("(min-width: 901px)");
+    const closeMobileNav = () => {
+      if (screen.matches) setNavOpen(false);
+    };
+    screen.addEventListener("change", closeMobileNav);
+    return () => screen.removeEventListener("change", closeMobileNav);
+  }, []);
 
   async function signOut() {
     await logout();
     navigate("/login", { replace: true });
   }
 
+  const sidebar = (
+    <>
+      <div className="shell-logo">
+        <SidebarLogo />
+        <span className="shell-logo-role">{roleLabel}</span>
+      </div>
+
+      <div className="shell-nav-wrap">
+        <p className="shell-nav-label">Menu</p>
+        <nav className="shell-nav" aria-label="Main navigation">
+          {navItems
+            .filter((item) => !item.roles || item.roles.includes(user?.role))
+            .map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.end}
+                onClick={() => setNavOpen(false)}
+                className={({ isActive }) =>
+                  `shell-nav-item${isActive ? " active" : ""}`
+                }
+              >
+                <Icon name={item.icon} size={17} />
+                <span>{item.label}</span>
+              </NavLink>
+            ))}
+        </nav>
+      </div>
+
+      <button
+        type="button"
+        className="shell-logout"
+        aria-label="Log out"
+        onClick={signOut}
+      >
+        <Icon name="logout" size={17} />
+        <span>Log out</span>
+      </button>
+    </>
+  );
   return (
     <div className="shell-root">
-      <aside className={`shell-sidebar${navOpen ? " open" : ""}`}>
-        <div className="shell-logo">
-          <SidebarLogo />
-          <span className="shell-logo-role">{roleLabel}</span>
-        </div>
-
-        <div className="shell-nav-wrap">
-          <p className="shell-nav-label">Menu</p>
-          <nav className="shell-nav">
-            {navItems
-              .filter((item) => !item.roles || item.roles.includes(user?.role))
-              .map((item) => (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  end={item.end}
-                  onClick={() => setNavOpen(false)}
-                  className={({ isActive }) =>
-                    `shell-nav-item${isActive ? " active" : ""}`
-                  }
-                >
-                  <Icon name={item.icon} size={17} />
-                  <span>{item.label}</span>
-                </NavLink>
-              ))}
-          </nav>
-        </div>
-
-        <button type="button" className="shell-logout" onClick={signOut}>
-          <Icon name="logout" size={17} />
-          <span>Log out</span>
-        </button>
-      </aside>
+      <a className="skip-link" href="#workspace-content">
+        Skip to workspace
+      </a>
+      <aside className="shell-sidebar desktop-sidebar">{sidebar}</aside>
+      <Dialog.Root open={navOpen} onOpenChange={setNavOpen}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="navigation-backdrop" />
+          <Dialog.Content
+            className="shell-sidebar open mobile-sidebar"
+            aria-describedby={undefined}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              mobileNavTrigger.current?.focus();
+            }}
+          >
+            <Dialog.Title className="visually-hidden">
+              Workspace navigation
+            </Dialog.Title>
+            {sidebar}
+            <Dialog.Close asChild>
+              <button
+                type="button"
+                className="mobile-nav-close"
+                aria-label="Close navigation"
+              >
+                <Icon name="close" size={20} />
+              </button>
+            </Dialog.Close>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
 
       <div className="shell-main">
         <header className="shell-topbar">
           <button
             type="button"
             className="shell-menu"
+            ref={mobileNavTrigger}
             onClick={() => setNavOpen((value) => !value)}
-            aria-label="Toggle navigation"
+            aria-label="Open navigation"
+            aria-expanded={navOpen}
           >
             <Icon name={navOpen ? "close" : "menu"} size={20} />
           </button>
@@ -173,6 +227,21 @@ export default function DashboardShell({ navItems, roleLabel, title }) {
           </div>
 
           <div className="shell-topbar-actions">
+            <button
+              type="button"
+              className="btn ghost small workspace-refresh"
+              aria-label="Refresh workspace"
+              onClick={() => refresh({ background: true })}
+              disabled={loading}
+              title={
+                lastUpdated
+                  ? `Updated ${lastUpdated.toLocaleTimeString()}`
+                  : "Refresh workspace"
+              }
+            >
+              <Icon name="processing" size={15} />
+              <span>Refresh</span>
+            </button>
             <Popover.Root
               open={accountOpen}
               onOpenChange={handleAccountOpenChange}
@@ -238,9 +307,31 @@ export default function DashboardShell({ navItems, roleLabel, title }) {
         </header>
 
         <main
+          id="workspace-content"
+          tabIndex={-1}
           className={`shell-content${isOverview ? " shell-content-dashboard" : ""}`}
         >
-          <Outlet />
+          {error && hasLoaded ? (
+            <div className="notice error" role="alert">
+              <span>
+                Live update failed. Showing the last loaded data: {error}
+              </span>
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => refresh({ background: true })}
+              >
+                Retry
+              </button>
+            </div>
+          ) : null}
+          <PageState
+            loading={!hasLoaded && !error}
+            error={!hasLoaded ? error : ""}
+            onRetry={refresh}
+          >
+            <Outlet />
+          </PageState>
         </main>
       </div>
     </div>

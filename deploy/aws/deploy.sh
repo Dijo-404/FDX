@@ -52,12 +52,14 @@ if [[ "$domain_url" != https://* ]]; then
   exit 2
 fi
 
-for command_name in aws docker; do
+for command_name in aws docker jq; do
   if ! command -v "$command_name" >/dev/null 2>&1; then
     echo "$command_name is required for the production deployment." >&2
     exit 1
   fi
 done
+
+"$project_root/tools/verify_models.sh"
 
 aws cloudformation deploy \
   --stack-name "$stack_name" \

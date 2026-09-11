@@ -22,6 +22,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from .config import settings
 from .database import Base
 
 
@@ -97,6 +98,8 @@ class Event(Base):
     retention_days: Mapped[int] = mapped_column(Integer)
     expires_at: Mapped[date] = mapped_column(Date, index=True)
     status: Mapped[str] = mapped_column(String(24), default="preparing", index=True)
+    auto_send_gallery: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    delivery_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     enrollment_opens_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -143,7 +146,7 @@ class FaceEnrollment(Base):
     event_id: Mapped[str | None] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), nullable=True, index=True)
     status: Mapped[str] = mapped_column(String(24), default="valid", index=True)
     model_name: Mapped[str] = mapped_column(String(120), default="adaface-ir101-ms1mv2")
-    model_version: Mapped[str] = mapped_column(String(80), default="1")
+    model_version: Mapped[str] = mapped_column(String(80), default=lambda: settings.embedder_model_version)
     embedding_dimension: Mapped[int] = mapped_column(Integer, default=512)
     quality_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
@@ -180,10 +183,11 @@ class UniqueFace(Base):
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
     event_id: Mapped[str] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), index=True)
     centroid_embedding: Mapped[list] = mapped_column(JSON)
+    centroid_sum: Mapped[list | None] = mapped_column(JSON, nullable=True)
     centroid_vector: Mapped[list | None] = mapped_column(Vector(512), nullable=True)
     occurrence_count: Mapped[int] = mapped_column(Integer, default=1)
     model_name: Mapped[str] = mapped_column(String(120), default="adaface-ir101-ms1mv2")
-    model_version: Mapped[str] = mapped_column(String(80), default="1")
+    model_version: Mapped[str] = mapped_column(String(80), default=lambda: settings.embedder_model_version)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     detections: Mapped[list["FaceDetection"]] = relationship(back_populates="unique_face")
@@ -191,7 +195,15 @@ class UniqueFace(Base):
         back_populates="unique_face",
         cascade="all, delete-orphan",
     )
-    __table_args__ = (Index("ix_unique_faces_event_model", "event_id", "model_version"),)
+    __table_args__ = (
+        Index("ix_unique_faces_event_model", "event_id", "model_version"),
+        Index(
+            "ix_unique_faces_centroid_hnsw",
+            "centroid_vector",
+            postgresql_using="hnsw",
+            postgresql_ops={"centroid_vector": "vector_cosine_ops"},
+        ),
+    )
 
 
 class FaceDetection(Base):
@@ -206,6 +218,7 @@ class FaceDetection(Base):
     box: Mapped[dict] = mapped_column(JSON)
     embedding: Mapped[list] = mapped_column(JSON)
     embedding_vector: Mapped[list | None] = mapped_column(Vector(512), nullable=True)
+    embedding_model_version: Mapped[str] = mapped_column(String(80), default=lambda: settings.embedder_model_version)
     detector_confidence: Mapped[float] = mapped_column(Float)
     face_index: Mapped[int] = mapped_column(Integer, default=0)
     landmarks: Mapped[dict | None] = mapped_column(JSON, nullable=True)
@@ -218,6 +231,7 @@ class FaceDetection(Base):
     photo: Mapped[Photo] = relationship(back_populates="detections")
     unique_face: Mapped[UniqueFace | None] = relationship(back_populates="detections")
     match: Mapped["FaceMatch | None"] = relationship(back_populates="detection", uselist=False)
+    __table_args__ = (Index("ix_face_detections_event_embedding_model", "event_id", "embedding_model_version"),)
 
 
 class UniqueFacePhoto(Base):

@@ -1,3 +1,4 @@
+import useAsyncAction from "../../hooks/useAsyncAction";
 import { useMemo, useState } from "react";
 import Badge from "../../components/Badge";
 import Icon from "../../components/Icon";
@@ -6,6 +7,7 @@ import { usePlatform } from "../../context/PlatformContext";
 import useInfiniteScroll from "../../hooks/useInfiniteScroll";
 
 export default function Team() {
+  const action = useAsyncAction();
   const { team, inviteStaff } = usePlatform();
   const [open, setOpen] = useState(false);
   const [notice, setNotice] = useState("");
@@ -23,14 +25,16 @@ export default function Team() {
   const teamTable = useInfiniteScroll(visible, "Team member records");
   async function submit(event) {
     event.preventDefault();
-    const invited = await inviteStaff(form);
-    setNotice(
-      invited.developmentInviteUrl
-        ? `Staff invited. Development link: ${invited.developmentInviteUrl}`
-        : `Invitation sent to ${invited.email}`,
-    );
-    setForm({ name: "", email: "" });
-    setOpen(false);
+    await action.run(async () => {
+      const invited = await inviteStaff(form);
+      setNotice(
+        invited.developmentInviteUrl
+          ? `Staff invited. Development link: ${invited.developmentInviteUrl}`
+          : `Invitation sent to ${invited.email}`,
+      );
+      setForm({ name: "", email: "" });
+      setOpen(false);
+    });
   }
   return (
     <div className="page">
@@ -62,6 +66,7 @@ export default function Team() {
               setQuery(event.target.value);
               teamTable.reset();
             }}
+            aria-label="Search team"
             placeholder="Search team"
           />
         </div>
@@ -120,24 +125,42 @@ export default function Team() {
       </div>
       <Modal
         open={open}
-        onClose={() => setOpen(false)}
+        busy={action.pending}
+        onClose={() => {
+          setOpen(false);
+          action.clearError();
+        }}
         title="Invite operations staff"
         description="Staff can upload participants and event photos but cannot change policy, approve matches, delete events, or send galleries."
         footer={
           <>
-            <button className="btn" onClick={() => setOpen(false)}>
+            <button
+              className="btn"
+              disabled={action.pending}
+              onClick={() => setOpen(false)}
+            >
               Cancel
             </button>
-            <button className="btn primary" form="staff-form">
+            <button
+              className="btn primary"
+              disabled={action.pending}
+              form="staff-form"
+            >
               Send invitation
             </button>
           </>
         }
       >
+        {action.error ? (
+          <p className="notice error" role="alert">
+            {action.error}
+          </p>
+        ) : null}
         <form id="staff-form" className="form-grid single" onSubmit={submit}>
           <div className="field">
-            <label>Full name</label>
+            <label htmlFor="team-field-1">Full name</label>
             <input
+              id="team-field-1"
               required
               value={form.name}
               onChange={(event) =>
@@ -146,8 +169,9 @@ export default function Team() {
             />
           </div>
           <div className="field">
-            <label>Email</label>
+            <label htmlFor="team-field-2">Email</label>
             <input
+              id="team-field-2"
               required
               type="email"
               value={form.email}

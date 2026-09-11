@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -56,9 +58,6 @@ class Settings:
     multipart_threshold_bytes: int = int(os.getenv("MULTIPART_THRESHOLD_BYTES", str(20 * 1024**2)))
     multipart_part_bytes: int = int(os.getenv("MULTIPART_PART_BYTES", str(8 * 1024**2)))
     match_auto_threshold: float = float(os.getenv("MATCH_AUTO_THRESHOLD", "0.86"))
-    # Retained for deployment compatibility; matching is automatic-only and
-    # uses match_auto_threshold as its sole similarity cutoff.
-    match_review_threshold: float = float(os.getenv("MATCH_REVIEW_THRESHOLD", "0.86"))
     match_runner_up_margin: float = float(os.getenv("MATCH_RUNNER_UP_MARGIN", "0.10"))
     unique_face_cluster_threshold: float = float(os.getenv("UNIQUE_FACE_CLUSTER_THRESHOLD", "0.75"))
     minimum_face_size: int = int(os.getenv("MINIMUM_FACE_SIZE", "40"))
@@ -77,6 +76,43 @@ class Settings:
         "c594643ebe011c2534dd870d4abb0635ec27ce58e50b53f40b8d888a395e575e",
     )
     email_webhook_secret: str = os.getenv("EMAIL_WEBHOOK_SECRET", "")
+
+    def __post_init__(self) -> None:
+        if self.environment not in {"development", "test", "production"}:
+            raise ValueError("FDX_ENVIRONMENT must be development, test, or production")
+        if self.storage_backend not in {"local", "s3"}:
+            raise ValueError("STORAGE_BACKEND must be local or s3")
+        if self.email_provider not in {"outbox", "resend", "ses"}:
+            raise ValueError("EMAIL_PROVIDER must be outbox, resend, or ses")
+        if self.storage_backend == "s3" and not self.s3_bucket.strip():
+            raise ValueError("S3_BUCKET is required for S3 storage")
+        for name in (
+            "match_auto_threshold",
+            "match_runner_up_margin",
+            "unique_face_cluster_threshold",
+            "minimum_detector_confidence",
+            "low_resolution_threshold_boost",
+        ):
+            value = getattr(self, name)
+            if not math.isfinite(value) or not 0 <= value <= 1:
+                raise ValueError(f"{name.upper()} must be finite and between 0 and 1")
+        if self.match_auto_threshold <= 0 or self.unique_face_cluster_threshold <= 0:
+            raise ValueError("Face matching and clustering thresholds must be positive")
+        if self.environment != "production":
+            return
+        if len(self.jwt_secret) < 32:
+            raise ValueError("Production requires a unique JWT_SECRET of at least 32 characters")
+        if len(self.super_admin_password) < 12:
+            raise ValueError("Production requires FDX_SUPER_ADMIN_PASSWORD of at least 12 characters")
+        frontend = urlsplit(self.frontend_url)
+        if frontend.scheme != "https" or not frontend.hostname or frontend.username or frontend.password:
+            raise ValueError("Production requires an HTTPS FRONTEND_URL without embedded credentials")
+        if self.email_provider == "outbox":
+            raise ValueError("Production requires EMAIL_PROVIDER=resend or ses")
+        if self.email_provider == "resend" and not self.resend_api_key.strip():
+            raise ValueError("RESEND_API_KEY is required for Resend email delivery")
+        if len(self.email_webhook_secret) < 32:
+            raise ValueError("Production email providers require EMAIL_WEBHOOK_SECRET of at least 32 characters")
 
 
 settings = Settings()

@@ -1,17 +1,29 @@
 from __future__ import annotations
 
+from datetime import date
+
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .models import (
     Delivery,
     Event,
+    FaceDetection,
     FaceMatch,
     Organization,
     Participant,
     Photo,
+    ProcessingJob,
     UniqueFace,
+    UploadBatch,
     User,
+)
+from .workflow import (
+    ACTIVE_JOB_STATUSES,
+    CLOSED_EVENT_STATUSES,
+    READY_PHOTO_STATUSES,
+    event_delivery_readiness,
+    matched_photo_count,
 )
 
 GB = 1024**3
@@ -37,12 +49,9 @@ def user_json(user: User) -> dict:
     }
 
 
-def organization_json(db: Session, organization: Organization) -> dict:
-    users = db.scalar(select(func.count(User.id)).where(User.organization_id == organization.id)) or 0
-    events = db.scalar(select(func.count(Event.id)).where(Event.organization_id == organization.id)) or 0
-    next_expiry = db.scalar(
-        select(func.min(Event.expires_at)).where(Event.organization_id == organization.id, Event.status != "expired")
-    )
+def organization_json(db: Session, organization: Organization, *, snapshot: dict | None = None) -> dict:
+    snapshot = snapshot if snapshot is not None else organization_summaries(db, [organization.id])[organization.id]
+    users, events, next_expiry = snapshot["users"], snapshot["events"], snapshot["expiry"]
     return {
         "id": organization.id,
         "name": organization.name,
@@ -68,32 +77,10 @@ def organization_json(db: Session, organization: Organization) -> dict:
     }
 
 
-def event_json(db: Session, event: Event) -> dict:
-    photos = db.scalar(select(func.count(Photo.id)).where(Photo.event_id == event.id)) or 0
-    faces = db.scalar(select(func.count(UniqueFace.id)).where(UniqueFace.event_id == event.id)) or 0
-    participants = db.scalar(select(func.count(Participant.id)).where(Participant.event_id == event.id)) or 0
-    enrolled = (
-        db.scalar(
-            select(func.count(Participant.id)).where(
-                Participant.event_id == event.id,
-                Participant.enrollment_status == "verified",
-            )
-        )
-        or 0
-    )
-    matched = (
-        db.scalar(
-            select(func.count(func.distinct(FaceMatch.participant_id))).where(
-                FaceMatch.event_id == event.id,
-                FaceMatch.participant_id.is_not(None),
-                FaceMatch.state == "high",
-            )
-        )
-        or 0
-    )
-    delivered = (
-        db.scalar(select(func.count(Delivery.id)).where(Delivery.event_id == event.id, Delivery.status == "delivered"))
-        or 0
+def event_json(db: Session, event: Event, *, snapshot: dict | None = None) -> dict:
+    snapshot = snapshot if snapshot is not None else event_summaries(db, [event.id])[event.id]
+    photos, faces, participants, enrolled, matched, delivered = (
+        snapshot[key] for key in ("photos", "faces", "participants", "enrolled", "matched", "delivered")
     )
     return {
         "id": event.id,
@@ -110,20 +97,15 @@ def event_json(db: Session, event: Event) -> dict:
         "enrolled": enrolled,
         "matched": matched,
         "delivered": delivered,
+        "autoSendGallery": event.auto_send_gallery,
+        "deliveryApprovedAt": iso(event.delivery_approved_at),
+        "deliveryReadiness": event_delivery_readiness(db, event, snapshot=snapshot),
         "createdAt": iso(event.created_at),
     }
 
 
-def participant_json(db: Session, participant: Participant) -> dict:
-    matches = (
-        db.scalar(
-            select(func.count(FaceMatch.id)).where(
-                FaceMatch.participant_id == participant.id,
-                FaceMatch.state == "high",
-            )
-        )
-        or 0
-    )
+def participant_json(db: Session, participant: Participant, *, matches: int | None = None) -> dict:
+    matches = matched_photo_count(db, participant.id) if matches is None else matches
     return {
         "id": participant.id,
         "eventId": participant.event_id,
@@ -135,3 +117,129 @@ def participant_json(db: Session, participant: Participant) -> dict:
         "matches": matches,
         "uploadedAt": iso(participant.created_at),
     }
+
+
+def organization_summaries(db: Session, ids: list[str]) -> dict[str, dict]:
+    result = {key: {"users": 0, "events": 0, "expiry": None} for key in ids}
+    if not ids:
+        return result
+    for key, count in db.execute(
+        select(User.organization_id, func.count(User.id))
+        .where(User.organization_id.in_(ids))
+        .group_by(User.organization_id)
+    ):
+        result[key]["users"] = count
+    for key, count, expiry in db.execute(
+        select(
+            Event.organization_id,
+            func.count(Event.id),
+            func.min(Event.expires_at).filter(
+                Event.expires_at >= date.today(), func.upper(Event.status).notin_(CLOSED_EVENT_STATUSES)
+            ),
+        )
+        .where(Event.organization_id.in_(ids))
+        .group_by(Event.organization_id)
+    ):
+        result[key].update(events=count, expiry=expiry)
+    return result
+
+
+def organizations_json(db: Session, rows: list[Organization]) -> list[dict]:
+    summaries = organization_summaries(db, [row.id for row in rows])
+    return [organization_json(db, row, snapshot=summaries[row.id]) for row in rows]
+
+
+def event_summaries(db: Session, ids: list[str]) -> dict[str, dict]:
+    result = {
+        key: dict(
+            photos=0,
+            ready=0,
+            failed=0,
+            uploads=0,
+            jobs=0,
+            faces=0,
+            participants=0,
+            enrolled=0,
+            matched=0,
+            delivered=0,
+            states={},
+        )
+        for key in ids
+    }
+    if not ids:
+        return result
+    groups = [
+        (
+            Photo,
+            ["photos", "ready", "failed"],
+            [
+                func.count(Photo.id),
+                func.count(Photo.id).filter(func.lower(Photo.processing_status).in_(READY_PHOTO_STATUSES)),
+                func.count(Photo.id).filter(func.lower(Photo.processing_status).in_(("failed", "dead_lettered"))),
+            ],
+        ),
+        (UniqueFace, ["faces"], [func.count(UniqueFace.id)]),
+        (
+            Participant,
+            ["participants", "enrolled"],
+            [
+                func.count(Participant.id),
+                func.count(Participant.id).filter(Participant.enrollment_status == "verified"),
+            ],
+        ),
+        (
+            FaceMatch,
+            ["matched"],
+            [func.count(func.distinct(FaceMatch.participant_id)).filter(FaceMatch.state == "high")],
+        ),
+        (
+            UploadBatch,
+            ["uploads"],
+            [func.count(UploadBatch.id).filter(UploadBatch.status.notin_(("COMPLETE", "CANCELLED", "EXPIRED")))],
+        ),
+        (
+            ProcessingJob,
+            ["jobs"],
+            [
+                func.count(ProcessingJob.id).filter(
+                    ProcessingJob.photo_id.is_not(None), func.lower(ProcessingJob.status).in_(ACTIVE_JOB_STATUSES)
+                )
+            ],
+        ),
+    ]
+    for model, keys, expressions in groups:
+        for key, *values in db.execute(
+            select(model.event_id, *expressions).where(model.event_id.in_(ids)).group_by(model.event_id)
+        ):
+            result[key].update(zip(keys, values))
+    for key, state, count in db.execute(
+        select(Delivery.event_id, Delivery.status, func.count(Delivery.id))
+        .where(Delivery.event_id.in_(ids))
+        .group_by(Delivery.event_id, Delivery.status)
+    ):
+        result[key]["states"][state] = count
+        if state == "delivered":
+            result[key]["delivered"] = count
+    return result
+
+
+def events_json(db: Session, rows: list[Event]) -> list[dict]:
+    summaries = event_summaries(db, [row.id for row in rows])
+    return [event_json(db, row, snapshot=summaries[row.id]) for row in rows]
+
+
+def participants_json(db: Session, rows: list[Participant]) -> list[dict]:
+    ids = [row.id for row in rows]
+    counts = (
+        dict(
+            db.execute(
+                select(FaceMatch.participant_id, func.count(func.distinct(FaceDetection.photo_id)))
+                .join(FaceDetection, FaceDetection.id == FaceMatch.detection_id)
+                .where(FaceMatch.participant_id.in_(ids), FaceMatch.state == "high")
+                .group_by(FaceMatch.participant_id)
+            ).all()
+        )
+        if ids
+        else {}
+    )
+    return [participant_json(db, row, matches=counts.get(row.id, 0)) for row in rows]

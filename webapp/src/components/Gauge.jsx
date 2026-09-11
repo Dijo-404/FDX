@@ -1,6 +1,5 @@
+import { useId } from "react";
 import "./Gauge.css";
-
-let gaugeId = 0;
 
 export default function Gauge({
   value,
@@ -10,7 +9,7 @@ export default function Gauge({
   label,
   sublabel,
 }) {
-  const id = nextGaugeId();
+  const id = useId();
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const pct = max > 0 ? Math.min(1, Math.max(0, value / max)) : 0;
@@ -55,9 +54,4 @@ export default function Gauge({
       {label ? <p className="gauge-label">{label}</p> : null}
     </div>
   );
-}
-
-function nextGaugeId() {
-  gaugeId += 1;
-  return `gauge-gradient-${gaugeId}`;
 }

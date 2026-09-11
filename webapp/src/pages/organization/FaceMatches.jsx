@@ -5,7 +5,7 @@ import StatCard from "../../components/StatCard";
 import { usePlatform } from "../../context/PlatformContext";
 import useInfiniteScroll from "../../hooks/useInfiniteScroll";
 export default function FaceMatches({ embedded = false }) {
-  const { matches, matchStats } = usePlatform();
+  const { matches, matchTotal, matchStats } = usePlatform();
   const [filter, setFilter] = useState("all");
   const visible = useMemo(
     () => matches.filter((row) => filter === "all" || row.state === filter),
@@ -56,6 +56,7 @@ export default function FaceMatches({ embedded = false }) {
           ].map(([value, label]) => (
             <button
               key={value}
+              aria-pressed={filter === value}
               className={filter === value ? "active" : ""}
               onClick={() => {
                 setFilter(value);
@@ -66,7 +67,10 @@ export default function FaceMatches({ embedded = false }) {
             </button>
           ))}
         </div>
-        <span className="result-count">{visible.length} records</span>
+        <span className="result-count">
+          {visible.length} shown · latest {matches.length.toLocaleString()} of{" "}
+          {(matchTotal ?? matches.length).toLocaleString()} match records
+        </span>
       </div>
       <div
         className="card table-wrap infinite-scroll"

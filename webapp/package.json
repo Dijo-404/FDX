@@ -7,12 +7,14 @@
     "dev": "vite",
     "build": "vite build",
     "test": "node --test src/lib/*.test.js",
-    "format": "prettier --write \"src/**/*.{js,jsx,css}\" \"*.{js,json,html}\" \"../tools/**/*.mjs\"",
-    "format:check": "prettier --check \"src/**/*.{js,jsx,css}\" \"*.{js,json,html}\" \"../tools/**/*.mjs\"",
+    "format": "cd .. && webapp/node_modules/.bin/prettier --write .",
+    "format:check": "cd .. && webapp/node_modules/.bin/prettier --check .",
     "lint": "oxlint",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@radix-ui/react-alert-dialog": "^1.1.23",
+    "@radix-ui/react-dialog": "^1.1.23",
     "@radix-ui/react-popover": "^1.1.23",
     "@radix-ui/react-select": "^2.3.7",
     "motion": "^13.1.0",

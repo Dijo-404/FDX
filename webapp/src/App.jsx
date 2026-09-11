@@ -1,31 +1,39 @@
+import { lazy, Suspense } from "react";
+import PageState from "./components/PageState";
 import { Navigate, Route, Routes } from "react-router-dom";
 import ProtectedRoute from "./components/ProtectedRoute";
 import DashboardShell from "./components/DashboardShell";
-import Login from "./pages/Login";
+const Login = lazy(() => import("./pages/Login"));
 
-import SuperAdminOverview from "./pages/superadmin/Overview";
-import Organizations from "./pages/superadmin/Organizations";
-import OrganizationUsers from "./pages/superadmin/OrganizationUsers";
-import SystemHealth from "./pages/superadmin/SystemHealth";
-import SuperAdminLogs from "./pages/superadmin/Logs";
+const SuperAdminOverview = lazy(() => import("./pages/superadmin/Overview"));
+const Organizations = lazy(() => import("./pages/superadmin/Organizations"));
+const OrganizationUsers = lazy(
+  () => import("./pages/superadmin/OrganizationUsers"),
+);
+const SystemHealth = lazy(() => import("./pages/superadmin/SystemHealth"));
+const SuperAdminLogs = lazy(() => import("./pages/superadmin/Logs"));
 
-import OrganizationOverview from "./pages/organization/Overview";
-import Events from "./pages/organization/Events";
-import EventDetail from "./pages/organization/EventDetail";
-import Participants from "./pages/organization/Participants";
-import Uploads from "./pages/organization/Uploads";
-import Processing from "./pages/organization/Processing";
-import Deliveries from "./pages/organization/Deliveries";
-import OrganizationLogs from "./pages/organization/Logs";
-import Settings from "./pages/organization/Settings";
-import Team from "./pages/organization/Team";
-import AcceptInvite from "./pages/public/AcceptInvite";
-import Enrollment from "./pages/public/Enrollment";
-import Gallery from "./pages/public/Gallery";
-import ForgotPassword from "./pages/public/ForgotPassword";
-import ResetPassword from "./pages/public/ResetPassword";
-import CollaboratorOrganizations from "./pages/collaborator/Organizations";
-import CollaboratorEvents from "./pages/collaborator/Events";
+const OrganizationOverview = lazy(
+  () => import("./pages/organization/Overview"),
+);
+const Events = lazy(() => import("./pages/organization/Events"));
+const EventDetail = lazy(() => import("./pages/organization/EventDetail"));
+const Participants = lazy(() => import("./pages/organization/Participants"));
+const Uploads = lazy(() => import("./pages/organization/Uploads"));
+const Processing = lazy(() => import("./pages/organization/Processing"));
+const Deliveries = lazy(() => import("./pages/organization/Deliveries"));
+const OrganizationLogs = lazy(() => import("./pages/organization/Logs"));
+const Settings = lazy(() => import("./pages/organization/Settings"));
+const Team = lazy(() => import("./pages/organization/Team"));
+const AcceptInvite = lazy(() => import("./pages/public/AcceptInvite"));
+const Enrollment = lazy(() => import("./pages/public/Enrollment"));
+const Gallery = lazy(() => import("./pages/public/Gallery"));
+const ForgotPassword = lazy(() => import("./pages/public/ForgotPassword"));
+const ResetPassword = lazy(() => import("./pages/public/ResetPassword"));
+const CollaboratorOrganizations = lazy(
+  () => import("./pages/collaborator/Organizations"),
+);
+const CollaboratorEvents = lazy(() => import("./pages/collaborator/Events"));
 
 const SUPER_ADMIN_NAV = [
   { to: "/admin", label: "Overview", icon: "dashboard", end: true },
@@ -77,105 +85,107 @@ const COLLABORATOR_NAV = [
 
 export default function App() {
   return (
-    <Routes>
-      <Route path="/login" element={<Login />} />
-      <Route path="/accept-invite/:token" element={<AcceptInvite />} />
-      <Route path="/enroll/:token" element={<Enrollment />} />
-      <Route path="/gallery/:token" element={<Gallery />} />
-      <Route path="/forgot-password" element={<ForgotPassword />} />
-      <Route path="/reset-password/:token" element={<ResetPassword />} />
+    <Suspense fallback={<PageState loading />}>
+      <Routes>
+        <Route path="/login" element={<Login />} />
+        <Route path="/accept-invite/:token" element={<AcceptInvite />} />
+        <Route path="/enroll/:token" element={<Enrollment />} />
+        <Route path="/gallery/:token" element={<Gallery />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password/:token" element={<ResetPassword />} />
 
-      <Route
-        path="/admin"
-        element={
-          <ProtectedRoute role="super_admin">
-            <DashboardShell
-              navItems={SUPER_ADMIN_NAV}
-              roleLabel="Super Admin"
-              title="FDX Control Center"
-            />
-          </ProtectedRoute>
-        }
-      >
-        <Route index element={<SuperAdminOverview />} />
-        <Route path="organizations" element={<Organizations />} />
-        <Route path="users" element={<OrganizationUsers />} />
-        <Route path="system" element={<SystemHealth />} />
-        <Route path="logs" element={<SuperAdminLogs />} />
         <Route
-          path="colleges"
-          element={<Navigate to="/admin/organizations" replace />}
-        />
-      </Route>
-
-      <Route
-        path="/collaborator"
-        element={
-          <ProtectedRoute role="collaborator">
-            <DashboardShell
-              navItems={COLLABORATOR_NAV}
-              roleLabel="Collaborator"
-              title="Collaborator Workspace"
-            />
-          </ProtectedRoute>
-        }
-      >
-        <Route index element={<CollaboratorOrganizations />} />
-        <Route path="events" element={<CollaboratorEvents />} />
-      </Route>
-
-      <Route
-        path="/organization"
-        element={
-          <ProtectedRoute roles={["org_admin", "staff"]}>
-            <DashboardShell
-              navItems={ORGANIZATION_NAV}
-              roleLabel="Organization"
-              title="Organization Workspace"
-            />
-          </ProtectedRoute>
-        }
-      >
-        <Route index element={<OrganizationOverview />} />
-        <Route path="events" element={<Events />} />
-        <Route path="events/:eventId" element={<EventDetail />} />
-        <Route path="participants" element={<Participants />} />
-        <Route path="uploads" element={<Uploads />} />
-        <Route path="processing" element={<Processing />} />
-        <Route
-          path="matches"
-          element={<Navigate to="/organization/processing" replace />}
-        />
-        <Route path="deliveries" element={<Deliveries />} />
-        <Route
-          path="emails"
-          element={<Navigate to="/organization/deliveries" replace />}
-        />
-        <Route
-          path="team"
+          path="/admin"
           element={
-            <ProtectedRoute role="org_admin">
-              <Team />
+            <ProtectedRoute role="super_admin">
+              <DashboardShell
+                navItems={SUPER_ADMIN_NAV}
+                roleLabel="Super Admin"
+                title="FDX Control Center"
+              />
             </ProtectedRoute>
           }
-        />
-        <Route path="logs" element={<OrganizationLogs />} />
+        >
+          <Route index element={<SuperAdminOverview />} />
+          <Route path="organizations" element={<Organizations />} />
+          <Route path="users" element={<OrganizationUsers />} />
+          <Route path="system" element={<SystemHealth />} />
+          <Route path="logs" element={<SuperAdminLogs />} />
+          <Route
+            path="colleges"
+            element={<Navigate to="/admin/organizations" replace />}
+          />
+        </Route>
+
         <Route
-          path="settings"
+          path="/collaborator"
           element={
-            <ProtectedRoute role="org_admin">
-              <Settings />
+            <ProtectedRoute role="collaborator">
+              <DashboardShell
+                navItems={COLLABORATOR_NAV}
+                roleLabel="Collaborator"
+                title="Collaborator Workspace"
+              />
             </ProtectedRoute>
           }
-        />
-      </Route>
+        >
+          <Route index element={<CollaboratorOrganizations />} />
+          <Route path="events" element={<CollaboratorEvents />} />
+        </Route>
 
-      <Route
-        path="/college/*"
-        element={<Navigate to="/organization" replace />}
-      />
-      <Route path="/" element={<Navigate to="/login" replace />} />
-      <Route path="*" element={<Navigate to="/login" replace />} />
-    </Routes>
+        <Route
+          path="/organization"
+          element={
+            <ProtectedRoute roles={["org_admin", "staff"]}>
+              <DashboardShell
+                navItems={ORGANIZATION_NAV}
+                roleLabel="Organization"
+                title="Organization Workspace"
+              />
+            </ProtectedRoute>
+          }
+        >
+          <Route index element={<OrganizationOverview />} />
+          <Route path="events" element={<Events />} />
+          <Route path="events/:eventId" element={<EventDetail />} />
+          <Route path="participants" element={<Participants />} />
+          <Route path="uploads" element={<Uploads />} />
+          <Route path="processing" element={<Processing />} />
+          <Route
+            path="matches"
+            element={<Navigate to="/organization/processing" replace />}
+          />
+          <Route path="deliveries" element={<Deliveries />} />
+          <Route
+            path="emails"
+            element={<Navigate to="/organization/deliveries" replace />}
+          />
+          <Route
+            path="team"
+            element={
+              <ProtectedRoute role="org_admin">
+                <Team />
+              </ProtectedRoute>
+            }
+          />
+          <Route path="logs" element={<OrganizationLogs />} />
+          <Route
+            path="settings"
+            element={
+              <ProtectedRoute role="org_admin">
+                <Settings />
+              </ProtectedRoute>
+            }
+          />
+        </Route>
+
+        <Route
+          path="/college/*"
+          element={<Navigate to="/organization" replace />}
+        />
+        <Route path="/" element={<Navigate to="/login" replace />} />
+        <Route path="*" element={<Navigate to="/login" replace />} />
+      </Routes>
+    </Suspense>
   );
 }

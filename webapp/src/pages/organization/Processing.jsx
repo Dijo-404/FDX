@@ -1,20 +1,12 @@
-import { useEffect } from "react";
 import Badge from "../../components/Badge";
 import StatCard from "../../components/StatCard";
 import { usePlatform } from "../../context/PlatformContext";
 import useInfiniteScroll from "../../hooks/useInfiniteScroll";
 import FaceMatches from "./FaceMatches";
 export default function Processing() {
-  const { jobs, processingStats, refresh } = usePlatform();
+  const { jobs, jobTotal, processingStats, matchStats } = usePlatform();
   const stats = processingStats ?? {};
-  const hasActiveJobs = (stats.activeJobs ?? 0) > 0;
   const jobsScroll = useInfiniteScroll(jobs, "Processing job records");
-
-  useEffect(() => {
-    if (!hasActiveJobs) return undefined;
-    const timer = window.setInterval(refresh, 2000);
-    return () => window.clearInterval(timer);
-  }, [hasActiveJobs, refresh]);
 
   return (
     <div className="page">
@@ -46,20 +38,23 @@ export default function Processing() {
           icon="health"
           label="Completed"
           value={stats.completedJobs ?? 0}
-          hint="Stored in PostgreSQL"
+          hint="Photos processed successfully"
         />
         <StatCard
           icon="close"
           label="Failed"
           value={stats.failedJobs ?? 0}
-          hint="Visible for retry"
+          hint="Requires attention"
         />
       </div>
       <section className="card section">
         <div className="section-head">
           <div>
             <h3>Processing jobs</h3>
-            <p>Kafka worker assignments and persistent progress</p>
+            <p>
+              Showing the latest {jobs.length.toLocaleString()} of{" "}
+              {(jobTotal ?? jobs.length).toLocaleString()} processing jobs
+            </p>
           </div>
         </div>
         <div
@@ -102,12 +97,20 @@ export default function Processing() {
         <div className="confidence-list">
           <div className="high">
             <strong>High confidence</strong>
-            <span>≥ 86%</span>
+            <span>
+              {matchStats?.confidenceThreshold != null
+                ? `≥ ${Math.round(matchStats.confidenceThreshold * 100)}%`
+                : "Server policy enforced"}
+            </span>
             <p>Automatically assigned when runner-up margin is safe</p>
           </div>
           <div className="low">
             <strong>Below threshold</strong>
-            <span>&lt; 86%</span>
+            <span>
+              {matchStats?.confidenceThreshold != null
+                ? `< ${Math.round(matchStats.confidenceThreshold * 100)}%`
+                : "Below the required confidence"}
+            </span>
             <p>Kept unknown; there is no manual approval override</p>
           </div>
         </div>

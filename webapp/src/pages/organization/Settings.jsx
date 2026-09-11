@@ -17,6 +17,7 @@ export default function Settings() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const tabRefs = useRef([]);
+  const dirtyForm = useRef(false);
   const [activeTab, setActiveTab] = useState("profile");
   const [form, setForm] = useState({
     contactName: "",
@@ -33,7 +34,7 @@ export default function Settings() {
   const [securityError, setSecurityError] = useState("");
 
   useEffect(() => {
-    if (organization)
+    if (organization && !dirtyForm.current)
       setForm({
         contactName: organization.contactName || "",
         contactEmail: organization.contactEmail || "",
@@ -44,6 +45,7 @@ export default function Settings() {
   }, [organization]);
 
   function change(field, value) {
+    dirtyForm.current = true;
     setForm((current) => ({ ...current, [field]: value }));
     setNotice("");
     setError("");
@@ -68,6 +70,7 @@ export default function Settings() {
     setNotice("");
     try {
       await updateSettings(payload);
+      dirtyForm.current = false;
       setNotice(
         activeTab === "profile"
           ? "Organization profile saved."

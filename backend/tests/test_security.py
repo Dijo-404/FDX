@@ -8,7 +8,7 @@ from app.database import SessionLocal
 from app.face_index import (
     cosine,
     decide_match,
-    merge_centroid,
+    normalized_centroid,
     refresh_enrollment_matches,
 )
 from app.integrations import storage
@@ -57,7 +57,7 @@ def test_cosine_similarity_is_bounded_for_normalized_embeddings():
 
 
 def test_unique_face_centroid_stays_normalized_when_occurrences_are_added():
-    centroid = merge_centroid([1.0, 0.0], 1, [0.8, 0.6])
+    centroid = normalized_centroid([[1.0, 0.0], [0.8, 0.6]])
     assert abs(sum(value * value for value in centroid) - 1.0) < 1e-9
     assert centroid[0] > centroid[1] > 0
 

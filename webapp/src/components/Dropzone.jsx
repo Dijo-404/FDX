@@ -22,13 +22,9 @@ export default function Dropzone({
   function addFiles(fileList) {
     if (disabled) return;
     const list = Array.from(fileList);
-    const update = (previous) => {
-      const next = multiple ? [...list, ...previous] : list.slice(0, 1);
-      onFiles?.(next);
-      return next;
-    };
-    if (value === undefined) setLocalFiles(update);
-    else update(files);
+    const next = multiple ? [...list, ...files] : list.slice(0, 1);
+    if (value === undefined) setLocalFiles(next);
+    onFiles?.(next);
   }
 
   return (
@@ -64,11 +60,25 @@ export default function Dropzone({
         tabIndex={allowDirectory ? undefined : 0}
         aria-disabled={disabled}
       >
+        <input
+          ref={inputRef}
+          type="file"
+          accept={accept}
+          multiple={multiple}
+          disabled={disabled}
+          webkitdirectory={directory ? "" : undefined}
+          directory={directory ? "" : undefined}
+          hidden
+          onChange={(event) => {
+            if (event.target.files.length) addFiles(event.target.files);
+            event.target.value = "";
+          }}
+        />
         {allowDirectory ? (
           <input
             ref={directoryInputRef}
             type="file"
-            accept="image/jpeg,image/png,image/webp"
+            accept={accept}
             multiple
             disabled={disabled}
             webkitdirectory=""
@@ -79,22 +89,7 @@ export default function Dropzone({
               event.target.value = "";
             }}
           />
-        ) : (
-          <input
-            ref={inputRef}
-            type="file"
-            accept={accept}
-            multiple={multiple}
-            disabled={disabled}
-            webkitdirectory={directory ? "" : undefined}
-            directory={directory ? "" : undefined}
-            hidden
-            onChange={(event) => {
-              if (event.target.files.length) addFiles(event.target.files);
-              event.target.value = "";
-            }}
-          />
-        )}
+        ) : null}
         <Icon name="upload" size={22} />
         <strong>{title}</strong>
         <span>{hint}</span>
@@ -103,6 +98,14 @@ export default function Dropzone({
             <button
               type="button"
               className="dropzone-action primary"
+              disabled={disabled}
+              onClick={() => inputRef.current?.click()}
+            >
+              Choose files
+            </button>
+            <button
+              type="button"
+              className="dropzone-action"
               disabled={disabled}
               onClick={() => directoryInputRef.current?.click()}
             >

@@ -1,3 +1,4 @@
+import useAsyncAction from "../../hooks/useAsyncAction";
 import Badge from "../../components/Badge";
 import Icon from "../../components/Icon";
 import PageState from "../../components/PageState";
@@ -5,6 +6,7 @@ import StatCard from "../../components/StatCard";
 import { usePlatform } from "../../context/PlatformContext";
 import useInfiniteScroll from "../../hooks/useInfiniteScroll";
 export default function SystemHealth() {
+  const action = useAsyncAction();
   const { system, loading, error, adminRetryEmail } = usePlatform();
   const queues = system?.queues ?? {};
   const services = system?.services ?? [];
@@ -21,7 +23,12 @@ export default function SystemHealth() {
           <p>Live infrastructure checks and queue pressure.</p>
         </div>
       </div>
-      <PageState loading={loading} error={error}>
+      {action.error ? (
+        <p className="notice error" role="alert">
+          {action.error}
+        </p>
+      ) : null}
+      <PageState loading={loading && !system} error={!system ? error : ""}>
         {system ? (
           <>
             <div className="stat-grid">
@@ -87,7 +94,9 @@ export default function SystemHealth() {
                       </div>
                       <div className="progress-track">
                         <span
-                          style={{ width: `${Math.min(100, value * 10)}%` }}
+                          style={{
+                            width: `${Object.values(queues).reduce((sum, count) => sum + count, 0) ? (value / Object.values(queues).reduce((sum, count) => sum + count, 0)) * 100 : 0}%`,
+                          }}
                         />
                       </div>
                     </div>
@@ -138,7 +147,10 @@ export default function SystemHealth() {
                           {email.status === "failed" ? (
                             <button
                               className="btn small"
-                              onClick={() => adminRetryEmail(email.id)}
+                              disabled={action.pending}
+                              onClick={() =>
+                                action.run(() => adminRetryEmail(email.id))
+                              }
                             >
                               <Icon name="processing" size={14} /> Retry
                             </button>

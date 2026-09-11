@@ -1,5 +1,12 @@
 const TONE_BY_STATUS = {
   active: "success",
+  sent: "success",
+  completed: "success",
+  awaiting_approval: "warning",
+  uploading: "warning",
+  auto_send_pending: "warning",
+  delivering: "warning",
+  processing_failed: "danger",
   processed: "success",
   matched: "success",
   ready: "success",
@@ -23,11 +30,12 @@ const TONE_BY_STATUS = {
 };
 
 export default function Badge({ status, children }) {
-  const tone = TONE_BY_STATUS[status] ?? "warning";
+  const normalized = String(status ?? "pending").toLowerCase();
+  const tone = TONE_BY_STATUS[normalized] ?? "warning";
   return (
     <span className={`badge ${tone}`}>
       <span className="dot" />
-      {children ?? String(status).replaceAll("_", " ")}
+      {children ?? normalized.replaceAll("_", " ")}
     </span>
   );
 }

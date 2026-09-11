@@ -1,4 +1,9 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
+import Select from "../../components/Select";
+import EventDeliveryPanel from "../../components/EventDeliveryPanel";
+import ConfirmAction from "../../components/ConfirmAction";
+import useAsyncAction from "../../hooks/useAsyncAction";
 import Badge from "../../components/Badge";
 import Icon from "../../components/Icon";
 import StatCard from "../../components/StatCard";
@@ -9,17 +14,27 @@ import EmailOutbox from "./EmailOutbox";
 
 export default function Deliveries() {
   const { user } = useAuth();
-  const { deliveries, deliveryStats, sendDelivery } = usePlatform();
+  const { events, deliveries, deliveryStats, sendDelivery } = usePlatform();
+  const action = useAsyncAction();
+  const [deliveryEventId, setDeliveryEventId] = useState("");
+  const selectedEvent =
+    events.find((event) => event.id === deliveryEventId) ??
+    events.find(
+      (event) => event.deliveryReadiness?.state === "awaiting_approval",
+    ) ??
+    events[0];
+  const [selected, setSelected] = useState(null);
   const [notice, setNotice] = useState("");
   const stats = deliveryStats ?? {};
   const deliveriesTable = useInfiniteScroll(deliveries, "Gallery deliveries");
   async function send(row) {
-    const result = await sendDelivery(row.participantId);
-    setNotice(
-      result.developmentGalleryUrl
-        ? `Gallery delivered. Development link: ${result.developmentGalleryUrl}`
-        : `Gallery delivered to ${row.participant}`,
-    );
+    await action.run(async () => {
+      await sendDelivery(row.participantId);
+      setNotice(
+        `Gallery email queued for ${row.participant}. Delivery status will update when the provider accepts it.`,
+      );
+      setSelected(null);
+    });
   }
   return (
     <div className="page">
@@ -34,15 +49,38 @@ export default function Deliveries() {
         </div>
       </div>
       {notice ? (
-        <div className="notice success">
+        <div className="notice success" role="status">
           <Icon name="check" size={16} />
           {notice}
         </div>
       ) : null}
+      {selectedEvent ? (
+        <>
+          <div className="toolbar">
+            <div className="field">
+              <label>Event email approval</label>
+              <Select
+                ariaLabel="Event email approval"
+                value={selectedEvent.id}
+                onValueChange={setDeliveryEventId}
+                options={events.map((event) => ({
+                  value: event.id,
+                  label: event.name,
+                }))}
+              />
+            </div>
+          </div>
+          <EventDeliveryPanel
+            key={selectedEvent.id}
+            event={selectedEvent}
+            compact
+          />
+        </>
+      ) : null}
       <div className="stat-grid">
         <StatCard
           icon="delivery"
-          label="Delivered"
+          label="Gallery emails sent"
           value={stats.delivered ?? 0}
           hint="Email provider accepted"
         />
@@ -99,19 +137,34 @@ export default function Deliveries() {
                   {row.sentAt ? new Date(row.sentAt).toLocaleString() : "—"}
                 </td>
                 <td>
-                  {row.status === "ready" && user?.role === "org_admin" ? (
+                  {["ready", "failed"].includes(row.status) &&
+                  user?.role === "org_admin" ? (
                     <button
-                      className="btn primary small"
-                      onClick={() => send(row)}
+                      className="btn small"
+                      disabled={
+                        action.pending ||
+                        !events.find((event) => event.id === row.eventId)
+                          ?.deliveryReadiness?.ready
+                      }
+                      onClick={() => {
+                        action.clearError();
+                        setSelected(row);
+                      }}
                     >
-                      Send gallery
-                    </button>
-                  ) : row.status === "failed" && user?.role === "org_admin" ? (
-                    <button className="btn small" onClick={() => send(row)}>
-                      Retry
+                      {row.status === "failed"
+                        ? "Retry gallery"
+                        : "Send gallery"}
                     </button>
                   ) : (
-                    <span>Sent</span>
+                    <span>
+                      {row.status === "delivered"
+                        ? "Sent"
+                        : row.status === "ready"
+                          ? "Awaiting approval"
+                          : row.status === "expired"
+                            ? "Expired"
+                            : "—"}
+                    </span>
                   )}
                 </td>
               </tr>
@@ -120,11 +173,23 @@ export default function Deliveries() {
         </table>
         {!deliveries.length ? (
           <p className="empty-note">
-            Galleries appear after high-confidence matches are processed.
+            Galleries appear after participants enroll and matching photos
+            finish processing.{" "}
+            <Link to="/organization/events">View events</Link>
           </p>
         ) : null}
       </div>
       {user?.role === "org_admin" ? <EmailOutbox embedded /> : null}
+      <ConfirmAction
+        open={Boolean(selected)}
+        onClose={() => setSelected(null)}
+        title="Send this private gallery?"
+        description={`Email ${selected?.participant ?? "this participant"} a secure link to their gallery. All event photo processing must be complete.`}
+        confirmLabel="Send gallery"
+        onConfirm={() => send(selected)}
+        pending={action.pending}
+        error={action.error}
+      />
     </div>
   );
 }

@@ -1,13 +1,18 @@
 name: fdx-production
 
-# Production runtime. PostgreSQL, Redis, Kafka, object storage, email, secrets,
-# TLS, and container images must be supplied by the cloud deployment.
+x-logging: &bounded_logging
+  driver: local
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 x-api-environment: &api_environment
   DATABASE_URL: ${DATABASE_URL:?Set the production DATABASE_URL}
   REDIS_URL: ${REDIS_URL:?Set the production REDIS_URL}
   KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:?Set the production Kafka brokers}
   KAFKA_SECURITY_PROTOCOL: ${KAFKA_SECURITY_PROTOCOL:-SSL}
   ML_SERVICE_URL: http://ml:3000
+  FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-*}
   STORAGE_BACKEND: s3
   S3_BUCKET: ${S3_BUCKET:?Set the private production S3 bucket}
   AWS_REGION: ${AWS_REGION:?Set the production AWS region}
@@ -16,6 +21,25 @@ x-api-environment: &api_environment
   JWT_AUDIENCE: ${JWT_AUDIENCE:-fdx-web}
   ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES:-15}
   REFRESH_TOKEN_DAYS: ${REFRESH_TOKEN_DAYS:-7}
+  DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
+  DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-5}
+  DB_POOL_TIMEOUT_SECONDS: ${DB_POOL_TIMEOUT_SECONDS:-30}
+  DB_POOL_RECYCLE_SECONDS: ${DB_POOL_RECYCLE_SECONDS:-1800}
+  INVITATION_TOKEN_HOURS: ${INVITATION_TOKEN_HOURS:-72}
+  PASSWORD_RESET_MINUTES: ${PASSWORD_RESET_MINUTES:-30}
+  ENROLLMENT_TOKEN_DAYS: ${ENROLLMENT_TOKEN_DAYS:-7}
+  GALLERY_TOKEN_DAYS: ${GALLERY_TOKEN_DAYS:-7}
+  UPLOAD_RESERVATION_MINUTES: ${UPLOAD_RESERVATION_MINUTES:-60}
+  MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-107374182400}
+  MAX_MEDIA_FILE_BYTES: ${MAX_MEDIA_FILE_BYTES:-104857600}
+  MAX_ENROLLMENT_BYTES: ${MAX_ENROLLMENT_BYTES:-15728640}
+  MAX_IMAGE_PIXELS: ${MAX_IMAGE_PIXELS:-100000000}
+  MULTIPART_THRESHOLD_BYTES: ${MULTIPART_THRESHOLD_BYTES:-20971520}
+  MULTIPART_PART_BYTES: ${MULTIPART_PART_BYTES:-8388608}
+  MINIMUM_FACE_SIZE: ${MINIMUM_FACE_SIZE:-40}
+  LOW_RESOLUTION_FACE_SIZE: ${LOW_RESOLUTION_FACE_SIZE:-80}
+  MINIMUM_DETECTOR_CONFIDENCE: ${MINIMUM_DETECTOR_CONFIDENCE:-0.60}
+  LOW_RESOLUTION_THRESHOLD_BOOST: ${LOW_RESOLUTION_THRESHOLD_BOOST:-0.05}
   FRONTEND_URL: ${FRONTEND_URL:?Set the public HTTPS frontend URL}
   FDX_ENVIRONMENT: production
   FDX_SUPER_ADMIN_EMAIL: ${FDX_SUPER_ADMIN_EMAIL:?Set the production Super Admin email}
@@ -26,7 +50,6 @@ x-api-environment: &api_environment
   RETENTION_SCHEDULER_ENABLED: "false"
   CONSENT_POLICY_VERSION: ${CONSENT_POLICY_VERSION:-2026-08-13}
   MATCH_AUTO_THRESHOLD: ${MATCH_AUTO_THRESHOLD:-0.86}
-  MATCH_REVIEW_THRESHOLD: ${MATCH_REVIEW_THRESHOLD:-0.86}
   UNIQUE_FACE_CLUSTER_THRESHOLD: ${UNIQUE_FACE_CLUSTER_THRESHOLD:-0.75}
   MATCH_RUNNER_UP_MARGIN: ${MATCH_RUNNER_UP_MARGIN:-0.10}
   THRESHOLD_PROFILE_VERSION: ${THRESHOLD_PROFILE_VERSION:-strict-auto-v2}
@@ -36,13 +59,23 @@ x-api-environment: &api_environment
 services:
   ml:
     image: ${ML_IMAGE:?Set the production ML image}
+    logging: *bounded_logging
     environment:
       FDX_DEVICE: ${FDX_DEVICE:-cpu}
+      ML_INFERENCE_THREADS: ${ML_INFERENCE_THREADS:-4}
+      MAX_MEDIA_FILE_BYTES: ${MAX_MEDIA_FILE_BYTES:-104857600}
+      MAX_IMAGE_PIXELS: ${MAX_IMAGE_PIXELS:-100000000}
       ML_WARMUP_ON_IMPORT: "1"
     volumes:
       - /opt/fdx/face-processing/models:/app/models:ro
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/healthcheck', timeout=3)"]
+      test:
+        [
+          "CMD",
+          "python3",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/healthcheck', timeout=3)",
+        ]
       interval: 15s
       timeout: 5s
       retries: 30
@@ -51,11 +84,18 @@ services:
 
   api:
     image: ${API_IMAGE:?Set the production API image}
+    logging: *bounded_logging
     environment: *api_environment
     depends_on:
       ml: { condition: service_healthy }
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"]
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)",
+        ]
       interval: 10s
       timeout: 5s
       retries: 30
@@ -63,6 +103,7 @@ services:
 
   worker:
     image: ${API_IMAGE:?Set the production API image}
+    logging: *bounded_logging
     command: ["python", "-m", "app.worker"]
     environment:
       <<: *api_environment
@@ -75,6 +116,9 @@ services:
 
   web:
     image: ${WEB_IMAGE:?Set the production web image}
+    environment:
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
+    logging: *bounded_logging
     ports: ["8080:80"]
     depends_on:
       api: { condition: service_healthy }

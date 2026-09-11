@@ -1,3 +1,4 @@
+import useAsyncAction from "../../hooks/useAsyncAction";
 import { useMemo, useState } from "react";
 import Badge from "../../components/Badge";
 import Icon from "../../components/Icon";
@@ -7,6 +8,7 @@ import { usePlatform } from "../../context/PlatformContext";
 import useInfiniteScroll from "../../hooks/useInfiniteScroll";
 
 export default function OrganizationUsers() {
+  const action = useAsyncAction();
   const { organizations, organizationUsers, addOrganizationUser } =
     usePlatform();
   const [open, setOpen] = useState(false);
@@ -36,21 +38,24 @@ export default function OrganizationUsers() {
 
   async function submit(event) {
     event.preventDefault();
-    const invited = await addOrganizationUser({
-      ...form,
-      organizationId: form.role === "org_admin" ? selectedOrganizationId : null,
-    });
-    setNotice(
-      invited.developmentInviteUrl
-        ? `Invite sent. Development link: ${invited.developmentInviteUrl}`
-        : `Invite queued for ${form.email}`,
-    );
-    setOpen(false);
-    setForm({
-      name: "",
-      email: "",
-      role: "org_admin",
-      organizationId: organizations[0]?.id ?? "",
+    await action.run(async () => {
+      const invited = await addOrganizationUser({
+        ...form,
+        organizationId:
+          form.role === "org_admin" ? selectedOrganizationId : null,
+      });
+      setNotice(
+        invited.developmentInviteUrl
+          ? `Invite sent. Development link: ${invited.developmentInviteUrl}`
+          : `Invite queued for ${form.email}`,
+      );
+      setOpen(false);
+      setForm({
+        name: "",
+        email: "",
+        role: "org_admin",
+        organizationId: organizations[0]?.id ?? "",
+      });
     });
   }
 
@@ -83,6 +88,7 @@ export default function OrganizationUsers() {
               setQuery(event.target.value);
               usersTable.reset();
             }}
+            aria-label="Search users or organizations"
             placeholder="Search users or organizations"
           />
         </div>
@@ -144,28 +150,45 @@ export default function OrganizationUsers() {
       </div>
       <Modal
         open={open}
-        onClose={() => setOpen(false)}
+        busy={action.pending}
+        onClose={() => {
+          setOpen(false);
+          action.clearError();
+        }}
         title="Invite user"
         description="The recipient will receive a secure link to set their password."
         footer={
           <>
-            <button className="btn" onClick={() => setOpen(false)}>
+            <button
+              className="btn"
+              disabled={action.pending}
+              onClick={() => setOpen(false)}
+            >
               Cancel
             </button>
             <button
               className="btn primary"
               form="user-form"
-              disabled={form.role === "org_admin" && !selectedOrganizationId}
+              disabled={
+                action.pending ||
+                (form.role === "org_admin" && !selectedOrganizationId)
+              }
             >
               <Icon name="mail" size={15} /> Send invite
             </button>
           </>
         }
       >
+        {action.error ? (
+          <p className="notice error" role="alert">
+            {action.error}
+          </p>
+        ) : null}
         <form id="user-form" className="form-grid single" onSubmit={submit}>
           <div className="field">
-            <label>Full name</label>
+            <label htmlFor="organizationusers-field-1">Full name</label>
             <input
+              id="organizationusers-field-1"
               required
               value={form.name}
               onChange={(event) =>
@@ -174,8 +197,9 @@ export default function OrganizationUsers() {
             />
           </div>
           <div className="field">
-            <label>Email address</label>
+            <label htmlFor="organizationusers-field-2">Email address</label>
             <input
+              id="organizationusers-field-2"
               required
               type="email"
               value={form.email}

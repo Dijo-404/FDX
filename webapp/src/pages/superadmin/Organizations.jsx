@@ -1,3 +1,5 @@
+import { localDate } from "../../lib/eventDates";
+import useAsyncAction from "../../hooks/useAsyncAction";
 import { useMemo, useState } from "react";
 import Badge from "../../components/Badge";
 import Gauge from "../../components/Gauge";
@@ -12,7 +14,7 @@ import "./Organizations.css";
 const defaultExpiry = () => {
   const value = new Date();
   value.setFullYear(value.getFullYear() + 1);
-  return value.toISOString().slice(0, 10);
+  return localDate(value);
 };
 const emptyForm = () => ({
   name: "",
@@ -26,58 +28,84 @@ const emptyForm = () => ({
 });
 
 function PolicyEditor({ organization, update }) {
+  const action = useAsyncAction();
   const [quota, setQuota] = useState(organization.storageLimitGB);
   const [retention, setRetention] = useState(organization.retentionDays);
   const [expiry, setExpiry] = useState(organization.expiry ?? "");
+  const [saved, setSaved] = useState(false);
+  const dirty =
+    Number(quota) !== organization.storageLimitGB ||
+    Number(retention) !== organization.retentionDays ||
+    expiry !== (organization.expiry ?? "");
+  async function save(event) {
+    event.preventDefault();
+    await action.run(async () => {
+      await update(organization.id, {
+        storageLimitGB: Number(quota),
+        retentionDays: Number(retention),
+        expiry: expiry || null,
+      });
+      setSaved(true);
+    });
+  }
   return (
-    <div className="form-grid single">
+    <form className="form-grid single" onSubmit={save}>
       <div className="field">
-        <label>Storage quota (GB)</label>
+        <label htmlFor="policy-quota">Storage quota (GB)</label>
         <input
+          id="policy-quota"
           type="number"
+          required
           min={Math.max(1, organization.storageUsedGB)}
           value={quota}
           onChange={(event) => setQuota(event.target.value)}
-          onBlur={() =>
-            Number(quota) >= Math.max(1, organization.storageUsedGB) &&
-            Number(quota) !== organization.storageLimitGB &&
-            update(organization.id, { storageLimitGB: Number(quota) })
-          }
         />
       </div>
       <div className="field">
-        <label>Retention policy (days)</label>
+        <label htmlFor="policy-retention">Retention policy (days)</label>
         <input
+          id="policy-retention"
           type="number"
+          required
           min="1"
           max="3650"
           value={retention}
           onChange={(event) => setRetention(event.target.value)}
-          onBlur={() =>
-            Number(retention) >= 1 &&
-            Number(retention) <= 3650 &&
-            Number(retention) !== organization.retentionDays &&
-            update(organization.id, { retentionDays: Number(retention) })
-          }
         />
       </div>
       <div className="field">
-        <label>Account expiry</label>
+        <label htmlFor="policy-expiry">Account expiry</label>
         <input
+          id="policy-expiry"
           type="date"
           value={expiry}
           onChange={(event) => setExpiry(event.target.value)}
-          onBlur={() =>
-            expiry !== (organization.expiry ?? "") &&
-            update(organization.id, { expiry: expiry || null })
-          }
         />
       </div>
-    </div>
+      {action.error ? (
+        <p className="notice error" role="alert">
+          {action.error}
+        </p>
+      ) : null}
+      {saved && !dirty ? (
+        <p className="notice success" role="status">
+          Organization policy saved.
+        </p>
+      ) : null}
+      <button
+        type="submit"
+        className="btn primary"
+        disabled={!dirty || action.pending}
+      >
+        {action.pending ? "Saving…" : "Save policy"}
+      </button>
+    </form>
   );
 }
 
 export default function Organizations() {
+  const action = useAsyncAction();
+  const accountAction = useAsyncAction();
   const { organizations, addOrganization, updateOrganization } = usePlatform();
   const [selectedId, setSelectedId] = useState("");
   const [query, setQuery] = useState("");
@@ -101,10 +129,12 @@ export default function Organizations() {
 
   async function submit(event) {
     event.preventDefault();
-    const created = await addOrganization(form);
-    setSelectedId(created.id);
-    setForm(emptyForm());
-    setOpen(false);
+    await action.run(async () => {
+      const created = await addOrganization(form);
+      setSelectedId(created.id);
+      setForm(emptyForm());
+      setOpen(false);
+    });
   }
 
   return (
@@ -130,6 +160,7 @@ export default function Organizations() {
               setQuery(event.target.value);
               organizationsTable.reset();
             }}
+            aria-label="Search organizations"
             placeholder="Search organizations"
           />
         </div>
@@ -178,7 +209,14 @@ export default function Organizations() {
                         {organization.name.slice(0, 2).toUpperCase()}
                       </span>
                       <div>
-                        <strong>{organization.name}</strong>
+                        <button
+                          type="button"
+                          className="table-select-button"
+                          aria-pressed={selected?.id === organization.id}
+                          onClick={() => setSelectedId(organization.id)}
+                        >
+                          {organization.name}
+                        </button>
                         <span>{organization.contactEmail}</span>
                       </div>
                     </div>
@@ -219,12 +257,16 @@ export default function Organizations() {
                 <h3>{selected.name}</h3>
               </div>
               <Toggle
+                label="Account active"
+                disabled={accountAction.pending}
                 checked={selected.status === "active"}
                 onChange={() =>
-                  updateOrganization(selected.id, {
-                    status:
-                      selected.status === "active" ? "suspended" : "active",
-                  })
+                  accountAction.run(() =>
+                    updateOrganization(selected.id, {
+                      status:
+                        selected.status === "active" ? "suspended" : "active",
+                    }),
+                  )
                 }
               />
             </div>
@@ -245,6 +287,11 @@ export default function Organizations() {
                 sublabel={`${Math.max(0, selected.storageLimitGB - selected.storageUsedGB)} GB`}
               />
             </div>
+            {accountAction.error ? (
+              <p className="notice error" role="alert">
+                {accountAction.error}
+              </p>
+            ) : null}
             <PolicyEditor
               key={selected.id}
               organization={selected}
@@ -275,24 +322,42 @@ export default function Organizations() {
       </div>
       <Modal
         open={open}
-        onClose={() => setOpen(false)}
+        busy={action.pending}
+        onClose={() => {
+          setOpen(false);
+          action.clearError();
+        }}
         title="Create organization"
         description="Provision a college or company tenant with its own policy boundaries."
         footer={
           <>
-            <button className="btn" onClick={() => setOpen(false)}>
+            <button
+              className="btn"
+              disabled={action.pending}
+              onClick={() => setOpen(false)}
+            >
               Cancel
             </button>
-            <button className="btn primary" form="organization-form">
+            <button
+              className="btn primary"
+              disabled={action.pending}
+              form="organization-form"
+            >
               Create organization
             </button>
           </>
         }
       >
+        {action.error ? (
+          <p className="notice error" role="alert">
+            {action.error}
+          </p>
+        ) : null}
         <form id="organization-form" className="form-grid" onSubmit={submit}>
           <div className="field full">
-            <label>Organization name</label>
+            <label htmlFor="organizations-field-1">Organization name</label>
             <input
+              id="organizations-field-1"
               required
               value={form.name}
               onChange={(event) =>
@@ -314,8 +379,9 @@ export default function Organizations() {
             />
           </div>
           <div className="field">
-            <label>Contact name</label>
+            <label htmlFor="organizations-field-2">Contact name</label>
             <input
+              id="organizations-field-2"
               required
               value={form.contactName}
               onChange={(event) =>
@@ -324,8 +390,9 @@ export default function Organizations() {
             />
           </div>
           <div className="field">
-            <label>Contact email</label>
+            <label htmlFor="organizations-field-3">Contact email</label>
             <input
+              id="organizations-field-3"
               required
               type="email"
               value={form.contactEmail}
@@ -335,8 +402,9 @@ export default function Organizations() {
             />
           </div>
           <div className="field">
-            <label>Phone</label>
+            <label htmlFor="organizations-field-4">Phone</label>
             <input
+              id="organizations-field-4"
               value={form.phone}
               onChange={(event) =>
                 setForm({ ...form, phone: event.target.value })
@@ -344,8 +412,9 @@ export default function Organizations() {
             />
           </div>
           <div className="field">
-            <label>Storage quota (GB)</label>
+            <label htmlFor="organizations-field-5">Storage quota (GB)</label>
             <input
+              id="organizations-field-5"
               required
               type="number"
               min="1"
@@ -356,8 +425,9 @@ export default function Organizations() {
             />
           </div>
           <div className="field">
-            <label>Retention (days)</label>
+            <label htmlFor="organizations-field-6">Retention (days)</label>
             <input
+              id="organizations-field-6"
               required
               type="number"
               min="1"
@@ -369,8 +439,9 @@ export default function Organizations() {
             />
           </div>
           <div className="field">
-            <label>Account expiry</label>
+            <label htmlFor="organizations-field-7">Account expiry</label>
             <input
+              id="organizations-field-7"
               type="date"
               value={form.expiry}
               onChange={(event) =>

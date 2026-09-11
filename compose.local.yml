@@ -1,7 +1,5 @@
 name: fdx
 
-# Self-contained deployment for development, automated testing, and demos.
-# External service overrides are intentionally not accepted in this file.
 services:
   postgres:
     image: pgvector/pgvector:0.8.6-pg17
@@ -47,7 +45,11 @@ services:
     volumes:
       - kafka_data:/var/lib/kafka/data
     healthcheck:
-      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      test:
+        [
+          "CMD-SHELL",
+          "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1",
+        ]
       interval: 10s
       timeout: 5s
       retries: 20
@@ -62,10 +64,19 @@ services:
       ML_HOST: 0.0.0.0
       MODELS_ROOT: /app/models
       FDX_DEVICE: ${FDX_DEVICE:-cpu}
+      ML_INFERENCE_THREADS: ${ML_INFERENCE_THREADS:-4}
+      MAX_MEDIA_FILE_BYTES: ${MAX_MEDIA_FILE_BYTES:-104857600}
+      MAX_IMAGE_PIXELS: ${MAX_IMAGE_PIXELS:-100000000}
     volumes:
       - ./face-processing/models:/app/models:ro
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/healthcheck', timeout=2)"]
+      test:
+        [
+          "CMD",
+          "python3",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/healthcheck', timeout=2)",
+        ]
       interval: 15s
       timeout: 5s
       retries: 30
@@ -82,6 +93,7 @@ services:
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       KAFKA_SECURITY_PROTOCOL: PLAINTEXT
       ML_SERVICE_URL: http://ml:3000
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-*}
       STORAGE_BACKEND: local
       STORAGE_ROOT: /data/storage
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
@@ -89,6 +101,25 @@ services:
       JWT_AUDIENCE: ${JWT_AUDIENCE:-fdx-web}
       ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES:-15}
       REFRESH_TOKEN_DAYS: ${REFRESH_TOKEN_DAYS:-7}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-5}
+      DB_POOL_TIMEOUT_SECONDS: ${DB_POOL_TIMEOUT_SECONDS:-30}
+      DB_POOL_RECYCLE_SECONDS: ${DB_POOL_RECYCLE_SECONDS:-1800}
+      INVITATION_TOKEN_HOURS: ${INVITATION_TOKEN_HOURS:-72}
+      PASSWORD_RESET_MINUTES: ${PASSWORD_RESET_MINUTES:-30}
+      ENROLLMENT_TOKEN_DAYS: ${ENROLLMENT_TOKEN_DAYS:-7}
+      GALLERY_TOKEN_DAYS: ${GALLERY_TOKEN_DAYS:-7}
+      UPLOAD_RESERVATION_MINUTES: ${UPLOAD_RESERVATION_MINUTES:-60}
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-107374182400}
+      MAX_MEDIA_FILE_BYTES: ${MAX_MEDIA_FILE_BYTES:-104857600}
+      MAX_ENROLLMENT_BYTES: ${MAX_ENROLLMENT_BYTES:-15728640}
+      MAX_IMAGE_PIXELS: ${MAX_IMAGE_PIXELS:-100000000}
+      MULTIPART_THRESHOLD_BYTES: ${MULTIPART_THRESHOLD_BYTES:-20971520}
+      MULTIPART_PART_BYTES: ${MULTIPART_PART_BYTES:-8388608}
+      MINIMUM_FACE_SIZE: ${MINIMUM_FACE_SIZE:-40}
+      LOW_RESOLUTION_FACE_SIZE: ${LOW_RESOLUTION_FACE_SIZE:-80}
+      MINIMUM_DETECTOR_CONFIDENCE: ${MINIMUM_DETECTOR_CONFIDENCE:-0.60}
+      LOW_RESOLUTION_THRESHOLD_BOOST: ${LOW_RESOLUTION_THRESHOLD_BOOST:-0.05}
       FRONTEND_URL: http://127.0.0.1:${FDX_WEB_PORT:-8080}
       FDX_ENVIRONMENT: development
       FDX_SUPER_ADMIN_EMAIL: ${FDX_SUPER_ADMIN_EMAIL:-superadmin@fdx.io}
@@ -100,7 +131,6 @@ services:
       RETENTION_SCHEDULER_ENABLED: "true"
       CONSENT_POLICY_VERSION: ${CONSENT_POLICY_VERSION:-2026-08-13}
       MATCH_AUTO_THRESHOLD: ${MATCH_AUTO_THRESHOLD:-0.86}
-      MATCH_REVIEW_THRESHOLD: ${MATCH_REVIEW_THRESHOLD:-0.86}
       UNIQUE_FACE_CLUSTER_THRESHOLD: ${UNIQUE_FACE_CLUSTER_THRESHOLD:-0.75}
       MATCH_RUNNER_UP_MARGIN: ${MATCH_RUNNER_UP_MARGIN:-0.10}
       THRESHOLD_PROFILE_VERSION: ${THRESHOLD_PROFILE_VERSION:-strict-auto-v2}
@@ -113,7 +143,13 @@ services:
       redis: { condition: service_healthy }
       kafka: { condition: service_healthy }
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"]
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)",
+        ]
       interval: 10s
       timeout: 5s
       retries: 20

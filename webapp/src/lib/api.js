@@ -1,4 +1,3 @@
-const USER_KEY = "fdx.user";
 let accessToken = null;
 let refreshPromise = null;
 
@@ -11,20 +10,6 @@ function normalizeUser(user) {
   };
 }
 
-function rememberUser(user) {
-  if (user)
-    sessionStorage.setItem(USER_KEY, JSON.stringify(normalizeUser(user)));
-  else sessionStorage.removeItem(USER_KEY);
-}
-
-function cachedUser() {
-  try {
-    return normalizeUser(JSON.parse(sessionStorage.getItem(USER_KEY)));
-  } catch {
-    return null;
-  }
-}
-
 function normalizeV2Session(payload) {
   const data = payload?.data ?? payload;
   return {
@@ -34,21 +19,14 @@ function normalizeV2Session(payload) {
   };
 }
 
-export function getStoredSession() {
-  const user = cachedUser();
-  return user && accessToken ? { token: accessToken, user } : null;
-}
-
 export function storeSession(rawSession) {
   const session = normalizeV2Session(rawSession);
   accessToken = session.token;
-  rememberUser(session.user);
   return session;
 }
 
 export function clearSession() {
   accessToken = null;
-  rememberUser(null);
   window.dispatchEvent(new Event("fdx:session-cleared"));
 }
 
@@ -87,12 +65,10 @@ export async function initializeSession() {
 
 async function request(path, options = {}, retry = true) {
   const headers = new Headers(options.headers || {});
-  if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
-  if (
-    options.body &&
-    !(options.body instanceof FormData) &&
-    !headers.has("Content-Type")
-  ) {
+  const isPublic = path.includes("/public/");
+  if (accessToken && !isPublic)
+    headers.set("Authorization", `Bearer ${accessToken}`);
+  if (typeof options.body === "string" && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
   const response = await fetch(path, {
@@ -100,7 +76,12 @@ async function request(path, options = {}, retry = true) {
     headers,
     credentials: "include",
   });
-  if (response.status === 401 && retry && !path.endsWith("/auth/refresh")) {
+  if (
+    response.status === 401 &&
+    retry &&
+    !isPublic &&
+    !path.endsWith("/auth/refresh")
+  ) {
     await refreshSession();
     return request(path, options, false);
   }
@@ -140,17 +121,24 @@ export async function directUpload(url, file, headers = {}) {
     return request(url, { method: "PUT", headers, body: file }, false);
   }
 
-  // Presigned object-storage URLs authenticate through their signature. Sending
-  // application cookies or the API bearer token would unnecessarily widen the
-  // browser CORS contract and can cause S3 to reject an otherwise valid PUT.
-  const response = await fetch(url, { method: "PUT", headers, body: file });
+  // Presigned URLs authenticate through their signature alone.
+  const response = await fetch(url, {
+    method: "PUT",
+    headers,
+    body: file,
+    credentials: "omit",
+  });
   if (!response.ok)
     throw new Error(`Direct upload failed (${response.status})`);
   return null;
 }
 
 export async function directUploadPart(url, bytes) {
-  const response = await fetch(url, { method: "PUT", body: bytes });
+  const response = await fetch(url, {
+    method: "PUT",
+    body: bytes,
+    credentials: "omit",
+  });
   if (!response.ok)
     throw new Error(`Multipart upload failed (${response.status})`);
   const etag = response.headers.get("etag");

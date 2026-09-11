@@ -3,9 +3,9 @@ export default function ResilientImage({ src, ...props }) {
     const image = event.currentTarget;
     if (image.dataset.retried) return;
     image.dataset.retried = "true";
-    const separator = image.src.includes("?") ? "&" : "?";
-    image.src = `${image.src}${separator}retry=${Date.now()}`;
+    // Changing a signed URL would invalidate its signature.
+    image.src = src;
   }
 
-  return <img src={src} onError={retryOnce} {...props} />;
+  return <img key={src} src={src} onError={retryOnce} {...props} />;
 }

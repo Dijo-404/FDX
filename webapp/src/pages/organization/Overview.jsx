@@ -1,3 +1,4 @@
+import { eventWorkflow } from "../../lib/eventWorkflow";
 import Badge from "../../components/Badge";
 import Gauge from "../../components/Gauge";
 import PageState from "../../components/PageState";
@@ -29,7 +30,10 @@ export default function OrganizationOverview() {
           </div>
         ) : null}
       </div>
-      <PageState loading={loading} error={error}>
+      <PageState
+        loading={loading && !dashboard}
+        error={!dashboard ? error : ""}
+      >
         {stats && org ? (
           <>
             <div className="stat-grid">
@@ -55,7 +59,7 @@ export default function OrganizationOverview() {
                 icon="delivery"
                 label="Participants matched"
                 value={stats.matched.toLocaleString()}
-                hint={`${stats.delivered} galleries delivered`}
+                hint={`${stats.delivered} gallery emails sent`}
               />
             </div>
             <div className="two-col">
@@ -93,12 +97,14 @@ export default function OrganizationOverview() {
                           <div className="progress-track">
                             <span
                               style={{
-                                width: `${event.photos ? Math.min(100, (event.matched / Math.max(1, event.participants)) * 100) : 2}%`,
+                                width: `${eventWorkflow(event).percent}%`,
                               }}
                             />
                           </div>
                         </div>
-                        <Badge status={event.status} />
+                        <Badge status={eventWorkflow(event).state}>
+                          {eventWorkflow(event).label}
+                        </Badge>
                       </div>
                     ))}
                   </div>

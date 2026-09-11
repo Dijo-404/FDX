@@ -4,7 +4,9 @@
   z-index: 100;
   display: grid;
   place-items: center;
-  padding: 20px;
+  padding: max(20px, env(safe-area-inset-top))
+    max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom))
+    max(20px, env(safe-area-inset-left));
   background: rgba(9, 18, 43, 0.58);
 }
 
@@ -34,8 +36,7 @@
 }
 .modal-head h2 {
   font-size: 22px;
-  font-weight: 300;
-  letter-spacing: -0.22px;
+  font-weight: 500;
 }
 .modal-head p {
   margin-top: 3px;
@@ -72,4 +73,24 @@
 }
 .icon-button:active {
   transform: scale(0.94);
+}
+
+.modal-card:focus {
+  outline: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .modal-backdrop[data-state="open"] {
+    animation: overlay-in 160ms ease-out;
+  }
+  .modal-card[data-state="open"] {
+    animation: item-in 160ms ease-out;
+  }
+}
+@keyframes overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }

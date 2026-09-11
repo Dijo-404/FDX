@@ -223,10 +223,10 @@ for (let attempt = 0; attempt < (faceImage ? 60 : 1); attempt += 1) {
   detail = await request(`/organization/events/${event.id}`, {
     headers: staffHeaders,
   });
-  if (!faceImage || detail.status === "ready") break;
+  if (!faceImage || detail.deliveryReadiness?.ready) break;
   await new Promise((resolve) => setTimeout(resolve, 1000));
 }
-if (faceImage && detail.status !== "ready")
+if (faceImage && !detail.deliveryReadiness?.ready)
   throw new Error(`Face-processing job did not finish: ${detail.status}`);
 
 let galleryThumbnailBytes = null;
@@ -245,7 +245,7 @@ if (faceImage) {
   if (gallery.photos.length !== 1)
     throw new Error(`Private gallery mismatch: ${JSON.stringify(gallery)}`);
   const publicThumbnail = await fetch(
-    `http://127.0.0.1:8080${gallery.photos[0].thumbnailUrl}`,
+    new URL(gallery.photos[0].thumbnailUrl, base),
   );
   galleryThumbnailBytes = (await publicThumbnail.arrayBuffer()).byteLength;
   if (!publicThumbnail.ok || galleryThumbnailBytes === 0)

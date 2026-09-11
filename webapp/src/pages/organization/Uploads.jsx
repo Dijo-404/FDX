@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import EventDeliveryPanel from "../../components/EventDeliveryPanel";
 import Badge from "../../components/Badge";
 import Dropzone from "../../components/Dropzone";
 import Icon from "../../components/Icon";
@@ -21,15 +23,19 @@ const supportedBatchFile = (file) =>
   supportedImage(file) || /\.zip$/i.test(file.name);
 
 export default function Uploads() {
-  const { events, uploads, uploadPhotos } = usePlatform();
-  const [eventId, setEventId] = useState("");
+  const { events, uploads, uploadTotal, uploadPhotos } = usePlatform();
+  const [searchParams] = useSearchParams();
+  const [eventId, setEventId] = useState(searchParams.get("event") || "");
   const [files, setFiles] = useState([]);
   const [selectionNotice, setSelectionNotice] = useState("");
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [progress, setProgress] = useState(null);
   const [isUploading, setIsUploading] = useState(false);
-  const selected = eventId || events[0]?.id || "";
+  const eligibleEvents = events.filter((event) => event.status !== "expired");
+  const selectedEvent =
+    eligibleEvents.find((event) => event.id === eventId) ?? eligibleEvents[0];
+  const selected = selectedEvent?.id || "";
   const uploadsTable = useInfiniteScroll(uploads, "Recent upload records");
 
   async function start() {
@@ -40,7 +46,7 @@ export default function Uploads() {
     try {
       const result = await uploadPhotos(selected, files, setProgress);
       setStatus(
-        `${result.uploaded.length} photos stored · ${result.jobsPublished} processing jobs created · ${result.skipped.length} skipped${result.optimization?.bytesSaved ? ` · ${savedSize(result.optimization.bytesSaved)} saved client-side` : ""}`,
+        `${result.uploaded.length} photos uploaded · Processing continues in the background · ${result.skipped.length} skipped${result.optimization?.bytesSaved ? ` · ${savedSize(result.optimization.bytesSaved)} saved client-side` : ""}`,
       );
       setFiles([]);
       setSelectionNotice("");
@@ -80,8 +86,8 @@ export default function Uploads() {
           <p className="eyebrow">Object storage</p>
           <h2>Event photo uploads</h2>
           <p>
-            Upload images into an event-isolated storage path and create Kafka
-            processing jobs.
+            Add event photos, follow face processing, then approve private
+            gallery emails.
           </p>
         </div>
       </div>
@@ -91,8 +97,8 @@ export default function Uploads() {
             <div>
               <h3>Upload event photos</h3>
               <p>
-                Photos are right-sized for face detection before upload;
-                checksums and quota are enforced on the resulting files.
+                Photos are optimized before upload. You can follow processing
+                and manage email approval below.
               </p>
             </div>
           </div>
@@ -101,11 +107,11 @@ export default function Uploads() {
             <Select
               value={selected}
               onValueChange={setEventId}
-              disabled={!events.length || isUploading}
+              disabled={!eligibleEvents.length || isUploading}
               ariaLabel="Destination event"
               options={
-                events.length
-                  ? events.map((event) => ({
+                eligibleEvents.length
+                  ? eligibleEvents.map((event) => ({
                       value: event.id,
                       label: event.name,
                     }))
@@ -113,12 +119,18 @@ export default function Uploads() {
               }
             />
           </div>
+          {!eligibleEvents.length ? (
+            <p className="notice warning">
+              Create an active event before uploading photos.{" "}
+              <Link to="/organization/events">Go to events</Link>
+            </p>
+          ) : null}
           <Dropzone
             title="Drop photos, a folder, or a ZIP here"
             hint="JPG, PNG, WebP, and ZIP · You can add more than one selection"
             accept="image/jpeg,image/png,image/webp,.zip,application/zip"
             allowDirectory
-            disabled={isUploading}
+            disabled={isUploading || !selected}
             value={files}
             onFiles={selectFiles}
           />
@@ -182,25 +194,31 @@ export default function Uploads() {
           <div>
             <span className="step-number">01</span>
             <h3>Choose an event</h3>
-            <p>Objects are namespaced by organization and event.</p>
+            <p>Choose the event these photos belong to.</p>
           </div>
           <div>
             <span className="step-number">02</span>
             <h3>Store optimized photos</h3>
-            <p>Color images, up to 1920px, are stored locally or in AWS S3.</p>
+            <p>Keep this page open until every selected file has uploaded.</p>
           </div>
           <div>
             <span className="step-number">03</span>
             <h3>Process securely</h3>
-            <p>Kafka workers call RetinaFace and AdaFace.</p>
+            <p>All photos are processed before gallery emails can be sent.</p>
           </div>
         </aside>
       </div>
+      {selectedEvent ? (
+        <EventDeliveryPanel key={selectedEvent.id} event={selectedEvent} />
+      ) : null}
       <section className="card section">
         <div className="section-head">
           <div>
             <h3>Recent uploads</h3>
-            <p>Persistent object and processing state</p>
+            <p>
+              Showing the latest {uploads.length.toLocaleString()} of{" "}
+              {(uploadTotal ?? uploads.length).toLocaleString()} uploaded photos
+            </p>
           </div>
         </div>
         <div

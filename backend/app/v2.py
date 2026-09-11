@@ -6,7 +6,6 @@ current dashboard while clients migrate to the versioned, enveloped contract.
 
 from __future__ import annotations
 
-import csv
 import hashlib
 import hmac
 import io
@@ -16,7 +15,6 @@ import uuid
 import zipfile
 from datetime import date, datetime, timedelta, timezone
 
-import xlrd
 from fastapi import (
     APIRouter,
     Cookie,
@@ -30,10 +28,9 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.responses import StreamingResponse
-from openpyxl import load_workbook
 from PIL import Image
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
@@ -44,10 +41,12 @@ from .auth import (
     check_public_rate_limit,
     create_refresh_session,
     current_user,
+    event_public_access_active,
     find_user_by_email,
     hash_password,
     hash_token,
     new_opaque_token,
+    organization_access_active,
     require_org_admin,
     require_org_member,
     require_super_admin,
@@ -56,12 +55,21 @@ from .auth import (
 )
 from .config import settings
 from .database import get_db
-from .face_index import refresh_enrollment_matches, unique_face_stats
+from .face_index import (
+    finish_photo_reindex,
+    invalidate_event_exports,
+    prepare_photo_reindex,
+    refresh_enrollment_matches,
+    unique_face_stats,
+    validate_embedding,
+)
 from .integrations import (
+    content_disposition,
     dependency_health,
     dispatch_email,
     ml_embedding,
     queue_email,
+    read_request_body,
     storage,
 )
 from .models import (
@@ -95,8 +103,16 @@ from .models import (
     WebhookEvent,
     utcnow,
 )
-from .serializers import event_json, organization_json
-from .workflow import event_media_readiness
+from .serializers import event_json, events_json, organization_json, organizations_json
+from .workflow import (
+    ACTIVE_JOB_STATUSES,
+    event_delivery_readiness,
+    finalize_event_processing,
+    matched_photo_count,
+    prepare_event_galleries,
+    queue_gallery_delivery,
+    require_event_delivery_ready,
+)
 
 router = APIRouter(prefix="/api/v2")
 GB = 1024**3
@@ -216,17 +232,7 @@ def tenant_event(db: Session, user: User, event_id: str, lock: bool = False) -> 
 
 
 def require_event_media_ready(db: Session, event_id: str) -> Event:
-    """Lock the event and prevent result delivery until every photo is ready."""
-    event = db.scalar(select(Event).where(Event.id == event_id).with_for_update())
-    if not event:
-        raise HTTPException(status_code=404, detail="Event was not found")
-    total, ready = event_media_readiness(db, event_id)
-    if total == 0 or ready != total:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Event photos are still processing ({ready}/{total} ready)",
-        )
-    return event
+    return require_event_delivery_ready(db, event_id)
 
 
 def pagination(page: int, page_size: int) -> tuple[int, int]:
@@ -265,11 +271,11 @@ def reserve_idempotency(db: Session, user: User, key: str | None, body: str) -> 
 
 class LoginInput(BaseModel):
     email: EmailStr
-    password: str
+    password: str = Field(max_length=1024)
 
 
 class PasswordInput(BaseModel):
-    password: str = Field(min_length=10)
+    password: str = Field(min_length=10, max_length=1024)
 
 
 class ForgotPasswordInput(BaseModel):
@@ -278,7 +284,7 @@ class ForgotPasswordInput(BaseModel):
 
 class ResetPasswordInput(BaseModel):
     token: str
-    password: str = Field(min_length=10)
+    password: str = Field(min_length=10, max_length=1024)
 
 
 class OrganizationInput(BaseModel):
@@ -317,6 +323,10 @@ class EventInput(BaseModel):
     enrollment_opens_at: datetime | None = None
     enrollment_closes_at: datetime | None = None
     gallery_expires_at: datetime | None = None
+
+
+class DeliverySettingsInput(BaseModel):
+    auto_send_gallery: bool
 
 
 class EventUpdate(BaseModel):
@@ -392,7 +402,7 @@ def login(
         add_audit(db, None, "auth.login.failed", "Invalid credentials", level="warning")
         db.commit()
         raise HTTPException(status_code=401, detail="Invalid email or password")
-    if user.status != "active" or (user.organization and user.organization.status != "active"):
+    if user.status != "active" or not organization_access_active(user.organization):
         raise HTTPException(status_code=403, detail="Account is not active")
     if user.password_hash and not user.password_hash.startswith("$argon2id$"):
         user.password_hash = hash_password(payload.password)
@@ -499,6 +509,7 @@ def forgot_password(payload: ForgotPasswordInput, request: Request, db: Session 
 
 @router.post("/auth/reset-password")
 def reset_password(payload: ResetPasswordInput, request: Request, db: Session = Depends(get_db)):
+    check_public_rate_limit(request, "password-reset", payload.token, 10, 300)
     token = db.scalar(
         select(PasswordResetToken).where(PasswordResetToken.token_hash == hash_token(payload.token)).with_for_update()
     )
@@ -528,13 +539,18 @@ def accept_invitation(
     request: Request,
     db: Session = Depends(get_db),
 ):
+    check_public_rate_limit(request, "invitation-accept", token, 10, 300)
     invitation = db.scalar(
         select(UserInvitation).where(UserInvitation.token_hash == hash_token(token)).with_for_update()
     )
     if not invitation or invitation.accepted_at or invitation.revoked_at or invitation.expires_at <= utcnow():
         raise HTTPException(status_code=404, detail="Invitation is invalid or expired")
     user = db.get(User, invitation.user_id)
+    if not user or user.status != "invited" or not organization_access_active(user.organization):
+        raise HTTPException(status_code=404, detail="Invitation is invalid or expired")
     user.password_hash = hash_password(payload.password)
+    user.invite_token_hash = None
+    user.invite_expires_at = None
     user.status = "active"
     invitation.accepted_at = utcnow()
     raw_refresh, session = create_refresh_session(db, user, request)
@@ -622,7 +638,7 @@ def organizations(
         select(Organization).where(*filters).order_by(Organization.created_at.desc()).offset(offset).limit(limit)
     ).all()
     return ok(
-        [organization_json(db, row) for row in rows],
+        organizations_json(db, rows),
         request,
         page=page,
         page_size=page_size,
@@ -1140,11 +1156,30 @@ def admin_retry_job(
     db: Session = Depends(get_db),
 ):
     event_id = db.scalar(select(ProcessingJob.event_id).where(ProcessingJob.id == job_id))
-    if event_id:
-        db.scalar(select(Event.id).where(Event.id == event_id).with_for_update())
+    event = db.scalar(select(Event).where(Event.id == event_id).with_for_update()) if event_id else None
     job = db.scalar(select(ProcessingJob).where(ProcessingJob.id == job_id).with_for_update())
     if not job or job.status not in {"failed", "FAILED", "DEAD_LETTERED"}:
         raise HTTPException(status_code=409, detail="Job is not retryable")
+    if job.photo_id:
+        if db.scalar(
+            select(ProcessingJob.id)
+            .where(
+                ProcessingJob.photo_id == job.photo_id,
+                ProcessingJob.id != job.id,
+                func.lower(ProcessingJob.status).in_(ACTIVE_JOB_STATUSES),
+            )
+            .limit(1)
+        ):
+            raise HTTPException(status_code=409, detail="Photo already has an active processing job")
+        photo = db.get(Photo, job.photo_id)
+        if photo:
+            photo.processing_status = "queued"
+        event.status = "PROCESSING"
+        event.delivery_approved_at = None
+    job.attempt = 0
+    job.completed_at = None
+    job.progress = 0
+    job.progress_current = 0
     job.status = "queued"
     job.error = None
     job.next_attempt_at = utcnow()
@@ -1213,7 +1248,7 @@ def organization_dashboard(
     ).all()
     data = {
         "organization": organization_json(db, user.organization),
-        "events": [event_json(db, event) for event in events],
+        "events": events_json(db, events),
         "participants": db.scalar(
             select(func.count(Participant.id)).where(Participant.organization_id == user.organization_id)
         )
@@ -1315,7 +1350,7 @@ def list_events(
     total = db.scalar(select(func.count(Event.id)).where(*filters)) or 0
     rows = db.scalars(select(Event).where(*filters).order_by(Event.created_at.desc()).offset(offset).limit(limit)).all()
     return ok(
-        [event_json(db, row) for row in rows],
+        events_json(db, rows),
         request,
         page=page,
         page_size=page_size,
@@ -1399,6 +1434,25 @@ def update_event(
     return ok(event_json(db, item), request)
 
 
+@router.patch("/events/{event_id}/delivery-settings")
+def update_delivery_settings(
+    event_id: str,
+    payload: DeliverySettingsInput,
+    request: Request,
+    user: User = Depends(require_org_admin),
+    db: Session = Depends(get_db),
+):
+    event = tenant_event(db, user, event_id, lock=True)
+    event.auto_send_gallery = payload.auto_send_gallery
+    add_audit(
+        db, user, "gallery.delivery_settings_updated", f"{event.id}: auto_send_gallery={payload.auto_send_gallery}"
+    )
+    db.flush()
+    finalize_event_processing(db, event)
+    db.commit()
+    return ok(event_json(db, event), request)
+
+
 def transition_event(event_id: str, target: str, request: Request, user: User, db: Session):
     item = tenant_event(db, user, event_id, lock=True)
     current = item.status.upper()
@@ -1467,36 +1521,12 @@ def delete_event(
 
 
 def parse_participants(content: bytes, filename: str) -> tuple[list[dict], list[dict], int]:
-    suffix = filename.lower().rsplit(".", 1)[-1] if "." in filename else ""
-    rows: list[dict] = []
-    if suffix == "csv":
-        text = content.decode("utf-8-sig")
-        rows = [dict(row) for row in csv.DictReader(io.StringIO(text))]
-    elif suffix in {"xlsx", "xlsm"}:
-        workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
-        values = list(workbook.active.iter_rows(values_only=True))
-        if values:
-            headers = [str(value or "").strip() for value in values[0]]
-            rows = [dict(zip(headers, values_row)) for values_row in values[1:]]
-    elif suffix == "xls":
-        workbook = xlrd.open_workbook(file_contents=content)
-        sheet = workbook.sheet_by_index(0)
-        headers = [str(sheet.cell_value(0, column)).strip() for column in range(sheet.ncols)] if sheet.nrows else []
-        rows = [dict(zip(headers, sheet.row_values(index))) for index in range(1, sheet.nrows)]
-    else:
-        raise HTTPException(status_code=422, detail="Participant file must be CSV, XLS, XLSX, or XLSM")
+    from .participant_import import participant_values, read_participant_rows
+
+    rows = read_participant_rows(content, filename)
     valid, errors, seen = [], [], set()
     for index, raw in enumerate(rows, start=2):
-        normalized = {str(key).strip().lower(): value for key, value in raw.items()}
-        name, email = (
-            str(normalized.get("name") or "").strip(),
-            str(normalized.get("email") or "").strip().lower(),
-        )
-        row_errors = []
-        if not name:
-            row_errors.append("name is required")
-        if "@" not in email or email.startswith("@") or email.endswith("@"):
-            row_errors.append("email is invalid")
+        name, email, row_errors = participant_values(raw)
         if email in seen:
             row_errors.append("duplicate email in file")
         if row_errors:
@@ -1516,7 +1546,9 @@ def create_participant_import(
     db: Session = Depends(get_db),
 ):
     event = tenant_event(db, user, event_id)
-    content = file.file.read()
+    content = file.file.read(10 * 1024**2 + 1)
+    if len(content) > 10 * 1024**2:
+        raise HTTPException(status_code=413, detail="Participant import exceeds the 10 MB maximum")
     if not content:
         raise HTTPException(status_code=422, detail="Import file is empty")
     valid, errors, total = parse_participants(content, file.filename or "participants.csv")
@@ -1783,15 +1815,7 @@ def participant_detail(
     db: Session = Depends(get_db),
 ):
     item = tenant_participant(db, user, event_id, participant_id)
-    matches = (
-        db.scalar(
-            select(func.count(FaceMatch.id)).where(
-                FaceMatch.participant_id == item.id,
-                FaceMatch.state == "high",
-            )
-        )
-        or 0
-    )
+    matches = matched_photo_count(db, item.id)
     return ok(
         {
             "id": item.id,
@@ -1830,9 +1854,27 @@ def delete_participant(
     db: Session = Depends(get_db),
 ):
     item = tenant_participant(db, user, event_id, participant_id)
+    lock_participant_enrollment(db, item.id)
+    tenant_event(db, user, event_id, lock=True)
+    item = tenant_participant(db, user, event_id, participant_id)
+    organization = db.scalar(
+        select(Organization)
+        .where(Organization.id == user.organization_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    invalidate_event_exports(db, event_id, participant_id=item.id)
+    pending_keys = db.scalars(
+        select(ParticipantEnrollmentToken.pending_storage_key).where(
+            ParticipantEnrollmentToken.participant_id == item.id,
+            ParticipantEnrollmentToken.pending_storage_key.is_not(None),
+        )
+    ).all()
+    for key in set(pending_keys):
+        storage.delete(key)
     if item.enrollment:
         storage.delete(item.enrollment.storage_key)
-        user.organization.storage_used_bytes = max(0, user.organization.storage_used_bytes - item.enrollment.size_bytes)
+        organization.storage_used_bytes = max(0, organization.storage_used_bytes - item.enrollment.size_bytes)
         db.add(
             StorageUsageLedger(
                 organization_id=user.organization_id,
@@ -1842,11 +1884,13 @@ def delete_participant(
             )
         )
     add_audit(db, user, "participant.deleted", item.email)
-    db.delete(item)
+    db.flush()
+    db.execute(delete(Participant).where(Participant.id == item.id))
     db.commit()
 
 
 def send_participant_invite(db: Session, participant: Participant, user: User) -> str:
+    lock_participant_enrollment(db, participant.id)
     db.query(ParticipantEnrollmentToken).filter(
         ParticipantEnrollmentToken.participant_id == participant.id,
         ParticipantEnrollmentToken.consumed_at.is_(None),
@@ -2002,6 +2046,16 @@ def create_upload_batch(
     db: Session = Depends(get_db),
 ):
     event = tenant_event(db, user, event_id, lock=True)
+    if not event_public_access_active(event) or event.status.upper() == "ARCHIVED":
+        raise HTTPException(status_code=409, detail="This event no longer accepts photo uploads")
+    event.status = "UPLOADING"
+    event.delivery_approved_at = None
+    organization = db.scalar(
+        select(Organization)
+        .where(Organization.id == user.organization_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     active_reserved = (
         db.scalar(
             select(func.coalesce(func.sum(StorageReservation.bytes), 0)).where(
@@ -2014,10 +2068,7 @@ def create_upload_batch(
     )
     if payload.reserved_bytes > settings.max_upload_bytes:
         raise HTTPException(status_code=413, detail="Upload batch exceeds the configured maximum")
-    if (
-        user.organization.storage_used_bytes + active_reserved + payload.reserved_bytes
-        > user.organization.storage_limit_bytes
-    ):
+    if organization.storage_used_bytes + active_reserved + payload.reserved_bytes > organization.storage_limit_bytes:
         raise HTTPException(status_code=413, detail="Organization storage quota would be exceeded")
     batch = UploadBatch(
         organization_id=user.organization_id,
@@ -2246,7 +2297,7 @@ async def local_upload_object(
     record = next((row for row in batch.manifest or [] if row["media_id"] == media_id), None) if batch else None
     if not record:
         raise HTTPException(status_code=404, detail="Upload object was not found")
-    content = await request.body()
+    content = await read_request_body(request, settings.max_media_file_bytes)
     if len(content) != record["size_bytes"] or hashlib.sha256(content).hexdigest() != record["sha256"]:
         raise HTTPException(
             status_code=422,
@@ -2315,6 +2366,19 @@ def complete_upload_batch(
     )
     if not batch or batch.status not in {"UPLOADING", "VERIFYING"}:
         raise HTTPException(status_code=409, detail="Upload batch cannot be completed")
+    if len(batch.manifest or []) != batch.expected_files:
+        raise HTTPException(status_code=409, detail="Every expected file must be uploaded before completing the batch")
+    reservation = db.scalar(
+        select(StorageReservation).where(StorageReservation.upload_batch_id == batch.id).with_for_update()
+    )
+    if not reservation or reservation.status != "RESERVED" or reservation.expires_at <= utcnow():
+        raise HTTPException(status_code=409, detail="Upload storage reservation has expired")
+    organization = db.scalar(
+        select(Organization)
+        .where(Organization.id == user.organization_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     batch.status = "VERIFYING"
     committed, jobs = 0, []
     for record in batch.manifest or []:
@@ -2378,8 +2442,11 @@ def complete_upload_batch(
     batch.uploaded_files = len(jobs)
     batch.status = "COMPLETE"
     batch.completed_at = utcnow()
-    user.organization.storage_used_bytes += committed
+    organization.storage_used_bytes += committed
     event.status = "PROCESSING"
+    event.delivery_approved_at = None
+    db.flush()
+    finalize_event_processing(db, event)
     add_audit(
         db,
         user,
@@ -2410,7 +2477,7 @@ def cancel_upload_batch(
     user: User = Depends(require_org_member),
     db: Session = Depends(get_db),
 ):
-    tenant_event(db, user, event_id)
+    event = tenant_event(db, user, event_id, lock=True)
     batch = db.scalar(
         select(UploadBatch)
         .where(
@@ -2439,6 +2506,8 @@ def cancel_upload_batch(
         )
     batch.status = "CANCELLED"
     add_audit(db, user, "upload_batch.cancelled", batch.id)
+    db.flush()
+    finalize_event_processing(db, event)
     db.commit()
     return ok({"batch_id": batch.id, "status": batch.status}, request)
 
@@ -2534,12 +2603,21 @@ def delete_media(
     user: User = Depends(require_org_admin),
     db: Session = Depends(get_db),
 ):
+    tenant_event(db, user, event_id, lock=True)
     item = tenant_photo(db, user, event_id, media_id)
+    clusters = prepare_photo_reindex(db, event_id, media_id)
+    finish_photo_reindex(db, clusters)
     released = item.size_bytes + item.thumbnail_size_bytes
     storage.delete(item.storage_key)
     if item.thumbnail_storage_key:
         storage.delete(item.thumbnail_storage_key)
-    user.organization.storage_used_bytes = max(0, user.organization.storage_used_bytes - released)
+    organization = db.scalar(
+        select(Organization)
+        .where(Organization.id == user.organization_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    organization.storage_used_bytes = max(0, organization.storage_used_bytes - released)
     db.add(
         StorageUsageLedger(
             organization_id=user.organization_id,
@@ -2549,7 +2627,7 @@ def delete_media(
         )
     )
     add_audit(db, user, "media.deleted", item.filename)
-    db.delete(item)
+    db.execute(delete(Photo).where(Photo.id == item.id))
     db.commit()
 
 
@@ -2561,8 +2639,19 @@ def reprocess_media(
     user: User = Depends(require_org_admin),
     db: Session = Depends(get_db),
 ):
-    tenant_event(db, user, event_id, lock=True)
+    event = tenant_event(db, user, event_id, lock=True)
     item = tenant_photo(db, user, event_id, media_id)
+    if db.scalar(
+        select(ProcessingJob.id)
+        .where(
+            ProcessingJob.photo_id == item.id,
+            func.lower(ProcessingJob.status).in_(ACTIVE_JOB_STATUSES),
+        )
+        .limit(1)
+    ):
+        raise HTTPException(status_code=409, detail="Photo already has an active processing job")
+    event.status = "PROCESSING"
+    event.delivery_approved_at = None
     job = ProcessingJob(
         organization_id=user.organization_id,
         event_id=event_id,
@@ -2689,18 +2778,9 @@ def processing_summary(
     db: Session = Depends(get_db),
 ):
     event = tenant_event(db, user, event_id)
-    statuses = dict(
-        db.execute(
-            select(ProcessingJob.status, func.count(ProcessingJob.id))
-            .where(ProcessingJob.event_id == event.id)
-            .group_by(ProcessingJob.status)
-        ).all()
-    )
-    photos_total = db.scalar(select(func.count(Photo.id)).where(Photo.event_id == event.id)) or 0
-    photos_processed = (
-        db.scalar(select(func.count(Photo.id)).where(Photo.event_id == event.id, Photo.processing_status == "ready"))
-        or 0
-    )
+    readiness = event_delivery_readiness(db, event)
+    photos_total = readiness["photosTotal"]
+    photos_processed = readiness["photosReady"]
     unique_faces = db.scalar(select(func.count(UniqueFace.id)).where(UniqueFace.event_id == event.id)) or 0
     detections = db.scalar(select(func.count(FaceDetection.id)).where(FaceDetection.event_id == event.id)) or 0
     identity_stats = unique_face_stats(db, event_id=event.id)
@@ -2709,7 +2789,10 @@ def processing_summary(
             "event_state": event.status,
             "photos_total": photos_total,
             "photos_processed": photos_processed,
-            "photos_failed": statuses.get("failed", 0) + statuses.get("DEAD_LETTERED", 0),
+            "photos_failed": readiness["photosFailed"],
+            "auto_send_gallery": event.auto_send_gallery,
+            "delivery_approved_at": event.delivery_approved_at.isoformat() if event.delivery_approved_at else None,
+            "delivery_readiness": readiness,
             "faces_detected": unique_faces,
             "unique_faces": unique_faces,
             "face_detections": detections,
@@ -2804,7 +2887,7 @@ def retry_processing_job(
     user: User = Depends(require_org_admin),
     db: Session = Depends(get_db),
 ):
-    tenant_event(db, user, event_id, lock=True)
+    event = tenant_event(db, user, event_id, lock=True)
     row = db.scalar(
         select(ProcessingJob)
         .where(
@@ -2816,6 +2899,26 @@ def retry_processing_job(
     )
     if not row or row.status not in {"failed", "FAILED", "DEAD_LETTERED"}:
         raise HTTPException(status_code=409, detail="Processing job is not retryable")
+    if row.photo_id:
+        if db.scalar(
+            select(ProcessingJob.id)
+            .where(
+                ProcessingJob.photo_id == row.photo_id,
+                ProcessingJob.id != row.id,
+                func.lower(ProcessingJob.status).in_(ACTIVE_JOB_STATUSES),
+            )
+            .limit(1)
+        ):
+            raise HTTPException(status_code=409, detail="Photo already has an active processing job")
+        photo = db.get(Photo, row.photo_id)
+        if photo:
+            photo.processing_status = "queued"
+        event.status = "PROCESSING"
+        event.delivery_approved_at = None
+    row.attempt = 0
+    row.completed_at = None
+    row.progress = 0
+    row.progress_current = 0
     row.status = "queued"
     row.error = None
     row.next_attempt_at = utcnow()
@@ -2867,6 +2970,7 @@ def event_matches(
                 "id": row.id,
                 "participant_id": row.participant_id,
                 "media_id": row.detection.photo_id,
+                "unique_face_id": row.detection.unique_face_id,
                 "similarity_score": row.confidence,
                 "second_best_score": row.second_best_score,
                 "margin": row.margin,
@@ -2918,6 +3022,8 @@ def match_detail(
                 "url": storage.presign_get(photo.storage_key) or f"/api/media/{photo.id}",
             },
             "detection": {
+                "unique_face_id": row.detection.unique_face_id,
+                "embedding_model_version": row.detection.embedding_model_version,
                 "box": row.detection.box,
                 "landmarks": row.detection.landmarks,
                 "face_width": row.detection.face_width,
@@ -2989,42 +3095,10 @@ def build_galleries(
     idem = reserve_idempotency(db, user, idempotency_key, f"build-galleries:{event_id}")
     if idem and idem.response_body:
         return idem.response_body
-    participant_ids = db.scalars(
-        select(FaceMatch.participant_id)
-        .where(
-            FaceMatch.event_id == event.id,
-            FaceMatch.organization_id == user.organization_id,
-            FaceMatch.participant_id.is_not(None),
-            FaceMatch.state == "high",
-        )
-        .distinct()
-    ).all()
-    created = 0
-    for participant_id in participant_ids:
-        delivery = db.scalar(
-            select(Delivery).where(Delivery.event_id == event.id, Delivery.participant_id == participant_id)
-        )
-        if not delivery:
-            _, placeholder_hash = new_opaque_token()
-            delivery = Delivery(
-                organization_id=user.organization_id,
-                event_id=event.id,
-                participant_id=participant_id,
-                gallery_token_hash=placeholder_hash,
-                status="ready",
-                expires_at=datetime.combine(event.expires_at, datetime.min.time(), timezone.utc),
-            )
-            db.add(delivery)
-            created += 1
-        add_outbox(
-            db,
-            "fdx.v2.gallery.build.requested",
-            "participant",
-            participant_id,
-            {"participant_id": participant_id, "event_id": event.id},
-            user.organization_id,
-            request_id(request),
-        )
+    before = db.scalar(select(func.count(Delivery.id)).where(Delivery.event_id == event.id)) or 0
+    galleries = prepare_event_galleries(db, event)
+    participant_ids = [row.participant_id for row in galleries]
+    created = len(galleries) - before
     event.status = "READY_TO_DELIVER"
     add_audit(
         db,
@@ -3097,16 +3171,7 @@ def gallery_detail(
     )
     if not row:
         raise HTTPException(status_code=404, detail="Gallery was not found")
-    count = (
-        db.scalar(
-            select(func.count(FaceMatch.id)).where(
-                FaceMatch.event_id == event_id,
-                FaceMatch.participant_id == row.participant_id,
-                FaceMatch.state == "high",
-            )
-        )
-        or 0
-    )
+    count = matched_photo_count(db, row.participant_id)
     return ok(
         {
             "id": row.id,
@@ -3120,33 +3185,13 @@ def gallery_detail(
     )
 
 
-def deliver_gallery(db: Session, delivery: Delivery, user: User) -> str:
-    require_event_media_ready(db, delivery.event_id)
-    raw_token, token_hash = new_opaque_token()
-    delivery.gallery_token_hash = token_hash
-    delivery.status = "ready"
-    gallery_url = f"{settings.frontend_url}/gallery/{raw_token}"
-    count = (
-        db.scalar(
-            select(func.count(FaceMatch.id)).where(
-                FaceMatch.event_id == delivery.event_id,
-                FaceMatch.participant_id == delivery.participant_id,
-                FaceMatch.state == "high",
-            )
-        )
-        or 0
-    )
-    mail = queue_email(
-        db,
-        delivery.organization_id,
-        delivery.participant.email,
-        f"Your photos from {delivery.event.name} are ready",
-        f"<p>We found {count} photos containing you.</p><p><a href='{gallery_url}'>View My Photos</a></p>",
-        delivery_id=delivery.id,
-    )
-    dispatch_email(db, mail)
-    add_audit(db, user, "gallery.delivered", delivery.participant.email)
-    return gallery_url
+def deliver_gallery(db: Session, delivery: Delivery, user: User, force: bool = False) -> str | None:
+    event = require_event_delivery_ready(db, delivery.event_id)
+    event.delivery_approved_at = utcnow()
+    url = queue_gallery_delivery(db, delivery, force=force)
+    if url:
+        add_audit(db, user, "gallery.delivery_approved", delivery.participant.email)
+    return url
 
 
 @router.post("/events/{event_id}/deliveries/send", status_code=202)
@@ -3161,31 +3206,25 @@ def send_deliveries(
     idem = reserve_idempotency(db, user, idempotency_key, f"send-deliveries:{event_id}")
     if idem and idem.response_body:
         return idem.response_body
-    rows = db.scalars(
-        select(Delivery).where(
-            Delivery.event_id == event.id,
-            Delivery.organization_id == user.organization_id,
-        )
-    ).all()
+    require_event_delivery_ready(db, event.id)
+    event.delivery_approved_at = utcnow()
+    rows = prepare_event_galleries(db, event)
     development_urls = []
+    queued = 0
     for row in rows:
-        url = deliver_gallery(db, row, user)
-        add_outbox(
-            db,
-            "fdx.v2.email.send.requested",
-            "delivery",
-            row.id,
-            {"delivery_id": row.id},
-            user.organization_id,
-            request_id(request),
-        )
-        if settings.environment == "development":
-            development_urls.append({"participant_id": row.participant_id, "url": url})
-    event.status = "DELIVERING" if rows else event.status
+        url = queue_gallery_delivery(db, row, ready_event=event)
+        if url:
+            queued += 1
+            if settings.environment == "development":
+                development_urls.append({"participant_id": row.participant_id, "url": url})
+    if queued or any(row.status == "queued" for row in rows):
+        event.status = "DELIVERING"
+    add_audit(db, user, "event.delivery_approved", f"{event.id}: {queued} emails queued")
     result = ok(
         {
             "event_id": event.id,
-            "deliveries_queued": len(rows),
+            "deliveries_queued": queued,
+            "deliveries_skipped": len(rows) - queued,
             "development_gallery_urls": development_urls,
         },
         request,
@@ -3247,12 +3286,21 @@ def resend_results(
     )
     if not delivery:
         raise HTTPException(status_code=409, detail="Participant gallery has not been built")
-    url = deliver_gallery(db, delivery, user)
+    url = deliver_gallery(db, delivery, user, force=True)
     db.commit()
     data = {"status": "QUEUED"}
     if settings.environment == "development":
         data["development_gallery_url"] = url
     return ok(data, request)
+
+
+def lock_participant_enrollment(db: Session, participant_id: str) -> None:
+    """Serialize token promotion and rotation before either acquires token rows."""
+    if db.bind and db.bind.dialect.name == "postgresql":
+        db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:identity, 0))"),
+            {"identity": f"enrollment:{participant_id}"},
+        )
 
 
 def enrollment_access(
@@ -3265,23 +3313,37 @@ def enrollment_access(
 
     token_hash = hash_token(token)
     token_query = select(ParticipantEnrollmentToken).where(ParticipantEnrollmentToken.token_hash == token_hash)
-    if lock:
-        token_query = token_query.with_for_update()
     token_row = db.scalar(token_query)
     participant = (
         db.get(Participant, token_row.participant_id)
         if token_row
         else db.scalar(select(Participant).where(Participant.enrollment_token_hash == token_hash))
     )
+    if lock and participant:
+        lock_participant_enrollment(db, participant.id)
+        # Another request may have promoted or rotated this legacy link while
+        # we waited. Reload both records under the shared enrollment lock.
+        db.refresh(participant)
+        token_row = db.scalar(token_query.with_for_update().execution_options(populate_existing=True))
+        if not token_row and participant.enrollment_token_hash != token_hash:
+            raise HTTPException(status_code=404, detail="Enrollment link is invalid or expired")
     expires_at = token_row.expires_at if token_row else participant.enrollment_expires_at if participant else None
     if (
         not participant
-        or participant.event.status.upper() in {"DELETION_PENDING", "DELETED", "EXPIRED"}
+        or not event_public_access_active(participant.event)
         or not expires_at
         or expires_at <= utcnow()
         or (token_row and token_row.revoked_at)
     ):
         raise HTTPException(status_code=404, detail="Enrollment link is invalid or expired")
+    if lock and not token_row:
+        token_row = ParticipantEnrollmentToken(
+            participant_id=participant.id,
+            token_hash=token_hash,
+            expires_at=expires_at,
+        )
+        db.add(token_row)
+        db.flush()
     return token_row, participant, expires_at
 
 
@@ -3447,7 +3509,7 @@ async def enrollment_local_upload(token: str, request: Request, db: Session = De
     token_row, _, _ = enrollment_access(db, token, lock=True)
     if not token_row or not token_row.pending_storage_key:
         raise HTTPException(status_code=404, detail="Enrollment upload is invalid or expired")
-    content = await request.body()
+    content = await read_request_body(request, settings.max_enrollment_bytes)
     if len(content) != token_row.pending_size_bytes or hashlib.sha256(content).hexdigest() != token_row.pending_sha256:
         raise HTTPException(status_code=422, detail="Enrollment upload does not match its manifest")
     storage.put(token_row.pending_storage_key, content, token_row.pending_content_type)
@@ -3476,12 +3538,14 @@ def complete_enrollment(
     if not consent:
         raise HTTPException(status_code=422, detail="Consent must be recorded before enrollment")
     if selfie:
-        content = selfie.file.read()
+        content = selfie.file.read(settings.max_enrollment_bytes + 1)
         content_type = selfie.content_type or "application/octet-stream"
         filename = selfie.filename or "selfie.jpg"
     elif token_row and token_row.pending_storage_key:
         try:
             info = storage.stat(token_row.pending_storage_key)
+            if info["size"] > settings.max_enrollment_bytes:
+                raise HTTPException(status_code=413, detail="Enrollment image exceeds the configured maximum")
             content, stored_type = storage.read(token_row.pending_storage_key)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=409, detail="Enrollment upload has not completed") from exc
@@ -3504,6 +3568,7 @@ def complete_enrollment(
                 raise ValueError("Enrollment image exceeds the pixel limit")
             image.verify()
         result = ml_embedding(content, filename, content_type)
+        validate_embedding(result["embedding"])
         face_width = int(result["box"].get("x_max", 0) - result["box"].get("x_min", 0))
         face_height = int(result["box"].get("y_max", 0) - result["box"].get("y_min", 0))
         if (
@@ -3513,17 +3578,26 @@ def complete_enrollment(
             raise ValueError("Enrollment face is too small or unclear")
     except Exception as exc:
         raise HTTPException(status_code=422, detail="A clear, usable face could not be enrolled") from exc
+    db.scalar(select(Event.id).where(Event.id == participant.event_id).with_for_update())
+    organization = db.scalar(
+        select(Organization)
+        .where(Organization.id == participant.organization_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     previous_size = participant.enrollment.size_bytes if participant.enrollment else 0
     additional = len(content) - previous_size
-    if (
-        participant.event.organization.storage_used_bytes + additional
-        > participant.event.organization.storage_limit_bytes
-    ):
+    if organization.storage_used_bytes + additional > organization.storage_limit_bytes:
         raise HTTPException(status_code=413, detail="Organization storage quota would be exceeded")
     extension = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}[content_type]
     key = f"organizations/{participant.organization_id}/events/{participant.event_id}/enrollment/{participant.id}/{uuid.uuid4()}{extension}"
     storage.put(key, content, content_type)
     previous_key = participant.enrollment.storage_key if participant.enrollment else None
+    previous_embedding = (
+        participant.enrollment.embedding
+        if participant.enrollment and participant.enrollment.model_version == settings.embedder_model_version
+        else None
+    )
     enrollment = participant.enrollment or FaceEnrollment(
         participant_id=participant.id,
         storage_key=key,
@@ -3542,11 +3616,12 @@ def complete_enrollment(
     enrollment.model_name = "adaface-ir101-ms1mv2"
     enrollment.model_version = settings.embedder_model_version
     enrollment.status = "valid"
-    enrollment.expires_at = datetime.combine(participant.event.expires_at, datetime.min.time(), timezone.utc)
+    enrollment.deleted_at = None
+    enrollment.expires_at = datetime.combine(participant.event.expires_at, datetime.max.time(), timezone.utc)
     db.add(enrollment)
     participant.enrollment_status = "verified"
     participant.consented_at = consent.accepted_at
-    participant.event.organization.storage_used_bytes += additional
+    organization.storage_used_bytes += additional
     db.add(
         StorageUsageLedger(
             organization_id=participant.organization_id,
@@ -3562,7 +3637,7 @@ def complete_enrollment(
         token_row.pending_content_type = None
         token_row.pending_size_bytes = None
         token_row.pending_sha256 = None
-    matching_results = refresh_enrollment_matches(db, participant, result["embedding"])
+    matching_results = refresh_enrollment_matches(db, participant, result["embedding"], previous_embedding)
     photos = enrollment_photos(token, participant, db)
     add_audit(db, None, "enrollment.completed", participant.email, participant.organization_id)
     db.commit()
@@ -3616,13 +3691,12 @@ def enrollment_photo_download(
     _, participant, _ = enrollment_access(db, token)
     photo = enrollment_photo(db, participant, photo_id)
     content, content_type = storage.read(photo.storage_key)
-    safe_filename = photo.filename.replace('"', "")
     return Response(
         content,
         media_type=content_type,
         headers={
             "Cache-Control": "private, no-store",
-            "Content-Disposition": f'attachment; filename="{safe_filename}"',
+            "Content-Disposition": content_disposition(photo.filename),
         },
     )
 
@@ -3656,6 +3730,8 @@ def enrollment_selected_download(
     permitted = {photo.id: photo for photo in rows}
     if set(permitted) != set(requested_ids):
         raise HTTPException(status_code=404, detail="One or more selected photos were not found")
+    if len(permitted) > 500 or sum(photo.size_bytes for photo in permitted.values()) > 512 * 1024**2:
+        raise HTTPException(status_code=413, detail="Select at most 500 photos totaling 512 MB per download")
 
     archive_buffer = tempfile.SpooledTemporaryFile(max_size=32 * 1024 * 1024)
     with zipfile.ZipFile(archive_buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
@@ -3681,7 +3757,7 @@ def enrollment_selected_download(
         media_type="application/zip",
         headers={
             "Cache-Control": "private, no-store",
-            "Content-Disposition": f'attachment; filename="{event_name}-photos.zip"',
+            "Content-Disposition": content_disposition(f"{event_name}-photos.zip"),
         },
         background=BackgroundTask(archive_buffer.close),
     )
@@ -3691,11 +3767,7 @@ def enrollment_selected_download(
 def public_gallery(token: str, request: Request, db: Session = Depends(get_db)):
     check_public_rate_limit(request, "gallery-read", token, 60)
     delivery = db.scalar(select(Delivery).where(Delivery.gallery_token_hash == hash_token(token)))
-    if (
-        not delivery
-        or delivery.event.status.upper() in {"DELETION_PENDING", "DELETED", "EXPIRED"}
-        or delivery.expires_at <= utcnow()
-    ):
+    if not delivery or not event_public_access_active(delivery.event) or delivery.expires_at <= utcnow():
         raise HTTPException(status_code=404, detail="Gallery link is invalid or expired")
     rows = db.scalars(
         select(FaceMatch).where(
@@ -3739,11 +3811,7 @@ class GalleryExportInput(BaseModel):
 def gallery_download_url(token: str, payload: DownloadInput, request: Request, db: Session = Depends(get_db)):
     check_public_rate_limit(request, "gallery-download", token, 60)
     delivery = db.scalar(select(Delivery).where(Delivery.gallery_token_hash == hash_token(token)))
-    if (
-        not delivery
-        or delivery.event.status.upper() in {"DELETION_PENDING", "DELETED", "EXPIRED"}
-        or delivery.expires_at <= utcnow()
-    ):
+    if not delivery or not event_public_access_active(delivery.event) or delivery.expires_at <= utcnow():
         raise HTTPException(status_code=404, detail="Gallery link is invalid or expired")
     match = db.scalar(
         select(FaceMatch)
@@ -3775,11 +3843,7 @@ def create_gallery_export(
 ):
     check_public_rate_limit(request, "gallery-export", token, 5, 300)
     delivery = db.scalar(select(Delivery).where(Delivery.gallery_token_hash == hash_token(token)))
-    if (
-        not delivery
-        or delivery.event.status.upper() in {"DELETION_PENDING", "DELETED", "EXPIRED"}
-        or delivery.expires_at <= utcnow()
-    ):
+    if not delivery or not event_public_access_active(delivery.event) or delivery.expires_at <= utcnow():
         raise HTTPException(status_code=404, detail="Gallery link is invalid or expired")
     requested_ids = None
     if payload and payload.media_ids is not None:
@@ -3855,11 +3919,7 @@ def create_gallery_export(
 def gallery_export_status(token: str, export_id: str, request: Request, db: Session = Depends(get_db)):
     check_public_rate_limit(request, "gallery-export-status", token, 60)
     delivery = db.scalar(select(Delivery).where(Delivery.gallery_token_hash == hash_token(token)))
-    if (
-        not delivery
-        or delivery.event.status.upper() in {"DELETION_PENDING", "DELETED", "EXPIRED"}
-        or delivery.expires_at <= utcnow()
-    ):
+    if not delivery or not event_public_access_active(delivery.event) or delivery.expires_at <= utcnow():
         raise HTTPException(status_code=404, detail="Gallery link is invalid or expired")
     item = db.scalar(
         select(GalleryExport).where(
@@ -3897,7 +3957,7 @@ def download_gallery_export(token: str, export_id: str, request: Request, db: Se
     item = db.scalar(select(GalleryExport).where(GalleryExport.id == export_id))
     if (
         not delivery
-        or delivery.event.status.upper() in {"DELETION_PENDING", "DELETED", "EXPIRED"}
+        or not event_public_access_active(delivery.event)
         or delivery.expires_at <= utcnow()
         or not item
         or item.participant_id != delivery.participant_id
@@ -3907,19 +3967,23 @@ def download_gallery_export(token: str, export_id: str, request: Request, db: Se
         or not item.storage_key
     ):
         raise HTTPException(status_code=404, detail="Gallery export was not found or has expired")
-    content, _ = storage.read(item.storage_key)
+    try:
+        stat = storage.stat(item.storage_key)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Gallery export is no longer available") from exc
     filename = (
         "".join(
             character if character.isalnum() or character in "-_" else "-" for character in delivery.event.name
         ).strip("-")
         or "fdx-gallery"
     )
-    return Response(
-        content=content,
+    return StreamingResponse(
+        content=storage.iter_bytes(item.storage_key),
         media_type="application/zip",
         headers={
-            "Content-Disposition": f'attachment; filename="{filename}.zip"',
+            "Content-Disposition": content_disposition(f"{filename}.zip"),
             "Cache-Control": "private, no-store",
+            "Content-Length": str(stat["size"]),
         },
     )
 
@@ -3936,7 +4000,7 @@ def verify_webhook_signature(body: bytes, signature: str | None) -> None:
 async def process_email_webhook(provider: str, request: Request, signature: str | None, db: Session):
     if settings.email_provider != provider:
         raise HTTPException(status_code=404, detail="Webhook provider is not enabled")
-    body = await request.body()
+    body = await read_request_body(request, 1024 * 1024)
     verify_webhook_signature(body, signature)
     try:
         payload = json.loads(body)

@@ -3,20 +3,49 @@ from __future__ import annotations
 import json
 import logging
 import mimetypes
+import shutil
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from datetime import timedelta
+from pathlib import PurePosixPath
+from typing import BinaryIO
+from urllib.parse import quote
 
 import boto3
 import httpx
+from boto3.s3.transfer import TransferConfig
+from fastapi import HTTPException, Request
 from kafka import KafkaAdminClient, KafkaProducer
 from kafka.errors import KafkaError
 from redis import Redis
 from redis.exceptions import RedisError
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .config import settings
-from .models import Delivery, EmailOutbox, utcnow
+from .models import Delivery, EmailOutbox, Event, utcnow
 
 logger = logging.getLogger("fdx.integrations")
+
+
+async def read_request_body(request: Request, max_bytes: int) -> bytes:
+    """Bound memory even when Content-Length is absent or dishonest."""
+    content = bytearray()
+    async for chunk in request.stream():
+        if len(content) + len(chunk) > max_bytes:
+            raise HTTPException(status_code=413, detail="Upload exceeds the configured maximum")
+        content.extend(chunk)
+    return bytes(content)
+
+
+def content_disposition(filename: str, disposition: str = "attachment") -> str:
+    """Keep user filenames out of header syntax, preserving Unicode via RFC 5987."""
+    name = PurePosixPath(filename.replace("\\", "/")).name
+    name = "".join(character for character in name if ord(character) >= 32 and ord(character) != 127) or "download"
+    fallback = "".join(
+        character if character.isascii() and character.isalnum() or character in ".-_ " else "_" for character in name
+    )
+    return f"{disposition}; filename=\"{fallback}\"; filename*=UTF-8''{quote(name, safe='')}"
 
 
 class Storage:
@@ -40,6 +69,48 @@ class Storage:
             raise ValueError("Invalid storage key")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
+
+    def put_file(self, key: str, source: BinaryIO, content_type: str) -> None:
+        """Upload from the current file position without materializing the file."""
+        if self.s3:
+            self.s3.upload_fileobj(
+                source,
+                settings.s3_bucket,
+                key,
+                ExtraArgs={"ContentType": content_type},
+                Config=TransferConfig(
+                    multipart_threshold=8 * 1024 * 1024,
+                    multipart_chunksize=8 * 1024 * 1024,
+                    max_concurrency=1,
+                    use_threads=False,
+                ),
+            )
+            return
+        target = (self.root / key).resolve()
+        if self.root not in target.parents:
+            raise ValueError("Invalid storage key")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("wb") as destination:
+            shutil.copyfileobj(source, destination, length=1024 * 1024)
+
+    @contextmanager
+    def open_read(self, key: str) -> Iterator[BinaryIO]:
+        """Close local files and S3 response bodies even when a transfer fails."""
+        if self.s3:
+            response = self.s3.get_object(Bucket=settings.s3_bucket, Key=key)
+            with closing(response["Body"]) as source:
+                yield source
+            return
+        target = (self.root / key).resolve()
+        if self.root not in target.parents or not target.is_file():
+            raise FileNotFoundError(key)
+        with target.open("rb") as source:
+            yield source
+
+    def iter_bytes(self, key: str, chunk_size: int = 1024 * 1024) -> Iterator[bytes]:
+        with self.open_read(key) as source:
+            while chunk := source.read(chunk_size):
+                yield chunk
 
     def read(self, key: str) -> tuple[bytes, str]:
         if self.s3:
@@ -141,7 +212,7 @@ class Storage:
             return None
         params = {"Bucket": settings.s3_bucket, "Key": key}
         if filename:
-            params["ResponseContentDisposition"] = f'attachment; filename="{filename}"'
+            params["ResponseContentDisposition"] = content_disposition(filename)
         return self.s3.generate_presigned_url("get_object", Params=params, ExpiresIn=expires)
 
     def stat(self, key: str) -> dict:
@@ -215,6 +286,31 @@ def queue_email(
 
 
 def dispatch_email(db: Session, item: EmailOutbox) -> None:
+    if item.delivery_id:
+        from .auth import event_public_access_active
+        from .workflow import event_delivery_readiness, matched_photo_count
+
+        delivery = db.get(Delivery, item.delivery_id)
+        if not delivery:
+            item.status = "superseded"
+            return
+        event = db.scalar(select(Event).where(Event.id == delivery.event_id).with_for_update())
+        if (
+            not event
+            or not event_public_access_active(event)
+            or delivery.expires_at <= utcnow()
+            or delivery.participant.enrollment_status != "verified"
+            or not matched_photo_count(db, delivery.participant_id)
+        ):
+            item.status = "superseded"
+            item.next_attempt_at = None
+            delivery.status = "failed"
+            delivery.participant.delivery_status = "failed"
+            return
+        if not event_delivery_readiness(db, event)["ready"] or not (
+            event.auto_send_gallery or event.delivery_approved_at
+        ):
+            return
     item.attempts += 1
     item.last_attempt_at = utcnow()
     try:
@@ -223,7 +319,10 @@ def dispatch_email(db: Session, item: EmailOutbox) -> None:
                 raise RuntimeError("RESEND_API_KEY is not configured")
             response = httpx.post(
                 "https://api.resend.com/emails",
-                headers={"Authorization": f"Bearer {settings.resend_api_key}"},
+                headers={
+                    "Authorization": f"Bearer {settings.resend_api_key}",
+                    "Idempotency-Key": f"fdx-email/{item.id}",
+                },
                 json={
                     "from": settings.email_from,
                     "to": [item.recipient],
@@ -297,7 +396,7 @@ def ml_faces(content: bytes, filename: str, content_type: str) -> list[dict]:
         files={"file": (filename, content, content_type)},
         timeout=300,
     )
-    if response.status_code == 400:
+    if response.status_code == 400 and response.json().get("message") == "No face is found in the given image":
         return []
     response.raise_for_status()
     return response.json().get("result", [])
@@ -334,8 +433,8 @@ def dependency_health() -> list[dict]:
                 "status": "healthy",
             }
         )
-    except RedisError as exc:
-        services.append({"name": "Redis", "detail": str(exc), "status": "degraded"})
+    except RedisError:
+        services.append({"name": "Redis", "detail": "Cache and rate limiting unavailable", "status": "degraded"})
     if redis:
         try:
             cached = redis.get("fdx:health:dependencies")
@@ -349,8 +448,10 @@ def dependency_health() -> list[dict]:
         response.raise_for_status()
         provider = response.json().get("execution_provider", "available")
         dependencies.append({"name": "ML Workers", "detail": provider, "status": "healthy"})
-    except Exception as exc:
-        dependencies.append({"name": "ML Workers", "detail": str(exc), "status": "degraded"})
+    except Exception:
+        dependencies.append(
+            {"name": "ML Workers", "detail": "Face processing service unavailable", "status": "degraded"}
+        )
     try:
         admin = KafkaAdminClient(
             bootstrap_servers=settings.kafka_bootstrap_servers.split(","),
@@ -367,8 +468,8 @@ def dependency_health() -> list[dict]:
                 "status": "healthy",
             }
         )
-    except Exception as exc:
-        dependencies.append({"name": "Kafka", "detail": str(exc), "status": "degraded"})
+    except Exception:
+        dependencies.append({"name": "Kafka", "detail": "Processing broker unavailable", "status": "degraded"})
     if redis:
         try:
             redis.setex("fdx:health:dependencies", 10, json.dumps(dependencies))

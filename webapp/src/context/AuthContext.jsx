@@ -32,7 +32,6 @@ export function AuthProvider({ children }) {
       loading,
       async login(email, password) {
         const nextSession = await loginRequest(email, password);
-        storeSession(nextSession);
         setSession(nextSession);
         return nextSession;
       },

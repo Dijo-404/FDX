@@ -5,8 +5,10 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
+import { useLocation } from "react-router-dom";
 import { api, directUpload, directUploadPart } from "../lib/api";
 import {
   EVENT_PHOTO_OPTIONS,
@@ -106,107 +108,187 @@ const initialState = {
 export function PlatformProvider({ children }) {
   const { user, isAuthenticated } = useAuth();
   const [data, setData] = useState(initialState);
-  const [loading, setLoading] = useState(false);
+  const { pathname } = useLocation();
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [lastUpdated, setLastUpdated] = useState(null);
+  const [loadedScope, setLoadedScope] = useState(null);
+  const requestVersion = useRef(0);
+  const activeRequest = useRef(null);
+  const workspaceKey = `${user?.id}:${user?.organizationId}:${user?.role}`;
+  const scopeKey = `${workspaceKey}:${pathname}`;
+  const currentScope = useRef(scopeKey);
+  currentScope.current = scopeKey;
 
-  const refresh = useCallback(async () => {
-    if (!isAuthenticated) {
-      setData(initialState);
-      return;
-    }
-    setLoading(true);
-    setError("");
-    try {
-      if (user.role === "super_admin") {
-        const [dashboard, organizations, users, logs, system] =
-          await Promise.all([
-            api("/admin/dashboard"),
-            api("/admin/organizations"),
-            api("/admin/users"),
-            api("/admin/logs"),
-            api("/admin/system"),
-          ]);
-        setData({
-          ...initialState,
-          dashboard,
-          organizations: organizations.items,
-          organizationUsers: users.items,
-          logs: logs.items,
-          services: system.services,
-          system,
-        });
-      } else if (user.role === "collaborator") {
-        const [organizations, events] = await Promise.all([
-          api("/collaborator/organizations"),
-          api("/collaborator/events"),
-        ]);
-        setData({
-          ...initialState,
-          organizations: organizations.items,
-          events: events.items,
-        });
-      } else {
-        const adminRequests =
-          user.role === "org_admin"
-            ? [api("/organization/team"), api("/organization/emails")]
-            : [Promise.resolve({ items: [] }), Promise.resolve({ items: [] })];
-        const [
-          dashboard,
-          events,
-          participants,
-          uploads,
-          processing,
-          matches,
-          deliveries,
-          logs,
-          organization,
-          team,
-          emails,
-        ] = await Promise.all([
-          api("/organization/dashboard"),
-          api("/organization/events"),
-          api("/organization/participants"),
-          api("/organization/uploads"),
-          api("/organization/processing"),
-          api("/organization/matches"),
-          api("/organization/deliveries"),
-          api("/organization/logs"),
-          api("/organization/settings"),
-          ...adminRequests,
-        ]);
-        setData({
-          ...initialState,
-          dashboard,
-          organization,
-          events: events.items,
-          participants: participants.items,
-          uploads: uploads.items,
-          jobs: processing.items,
-          processingStats: processing.stats,
-          matches: matches.items,
-          matchStats: matches.stats,
-          deliveries: deliveries.items,
-          deliveryStats: deliveries.stats,
-          logs: logs.items,
-          team: team.items,
-          emails: emails.items,
-        });
+  const refresh = useCallback(
+    async ({ background = false } = {}) => {
+      if (!isAuthenticated) return;
+      if (activeRequest.current?.scope === scopeKey)
+        return activeRequest.current.promise;
+      const version = ++requestVersion.current;
+      if (!background) {
+        setLoading(true);
+        setError("");
       }
-    } catch (requestError) {
-      setError(requestError.message);
-    } finally {
-      setLoading(false);
-    }
-  }, [isAuthenticated, user?.role]);
+      const request = (async () => {
+        try {
+          const resources = [];
+          const add = (path, map) => resources.push(api(path).then(map));
+          if (user.role === "super_admin") {
+            if (pathname === "/admin")
+              add("/admin/dashboard", (dashboard) => ({ dashboard }));
+            if (["/admin/organizations", "/admin/users"].includes(pathname))
+              add("/admin/organizations", (result) => ({
+                organizations: result.items,
+              }));
+            if (pathname === "/admin/users")
+              add("/admin/users", (result) => ({
+                organizationUsers: result.items,
+              }));
+            if (pathname === "/admin/logs")
+              add("/admin/logs", (result) => ({
+                logs: result.items,
+                logTotal: result.total,
+              }));
+            if (["/admin", "/admin/system"].includes(pathname))
+              add("/admin/system", (system) => ({
+                system,
+                services: system.services,
+              }));
+          } else if (user.role === "collaborator") {
+            add("/collaborator/organizations", (result) => ({
+              organizations: result.items,
+            }));
+            if (pathname === "/collaborator/events")
+              add("/collaborator/events", (result) => ({
+                events: result.items,
+              }));
+          } else if (pathname.startsWith("/organization")) {
+            if (pathname === "/organization")
+              add("/organization/dashboard", (dashboard) => ({ dashboard }));
+            if (
+              [
+                "/organization/events",
+                "/organization/uploads",
+                "/organization/participants",
+                "/organization/deliveries",
+                "/organization/processing",
+              ].includes(pathname)
+            )
+              add("/organization/events", (result) => ({
+                events: result.items,
+              }));
+            if (pathname === "/organization/participants")
+              add("/organization/participants", (result) => ({
+                participants: result.items,
+              }));
+            if (pathname === "/organization/uploads")
+              add("/organization/uploads", (result) => ({
+                uploads: result.items,
+                uploadTotal: result.total,
+              }));
+            if (pathname === "/organization/processing") {
+              add("/organization/processing", (result) => ({
+                jobs: result.items,
+                jobTotal: result.total,
+                processingStats: result.stats,
+              }));
+              add("/organization/matches", (result) => ({
+                matches: result.items,
+                matchTotal: result.total,
+                matchStats: result.stats,
+              }));
+            }
+            if (pathname === "/organization/deliveries") {
+              add("/organization/deliveries", (result) => ({
+                deliveries: result.items,
+                deliveryStats: result.stats,
+              }));
+              if (user.role === "org_admin")
+                add("/organization/emails", (result) => ({
+                  emails: result.items,
+                  emailTotal: result.total,
+                }));
+            }
+            if (pathname === "/organization/logs")
+              add("/organization/logs", (result) => ({
+                logs: result.items,
+                logTotal: result.total,
+              }));
+            if (pathname === "/organization/settings")
+              add("/organization/settings", (organization) => ({
+                organization,
+              }));
+            if (pathname === "/organization/team" && user.role === "org_admin")
+              add("/organization/team", (result) => ({ team: result.items }));
+          }
+          const results = await Promise.all(resources);
+          if (
+            version !== requestVersion.current ||
+            currentScope.current !== scopeKey
+          )
+            return;
+          setData((current) => Object.assign({}, current, ...results));
+          setLastUpdated(new Date());
+          setLoadedScope(scopeKey);
+          setError("");
+        } catch (requestError) {
+          if (
+            version === requestVersion.current &&
+            currentScope.current === scopeKey
+          )
+            setError(requestError.message);
+        } finally {
+          if (
+            version === requestVersion.current &&
+            currentScope.current === scopeKey
+          )
+            setLoading(false);
+          if (activeRequest.current?.scope === scopeKey)
+            activeRequest.current = null;
+        }
+      })();
+      activeRequest.current = { scope: scopeKey, promise: request };
+      return request;
+    },
+    [isAuthenticated, user?.role, pathname, scopeKey],
+  );
+
+  useEffect(() => {
+    ++requestVersion.current;
+    activeRequest.current = null;
+    setData(initialState);
+    setLastUpdated(null);
+    setLoadedScope(null);
+    setError("");
+  }, [workspaceKey]);
 
   useEffect(() => {
     refresh();
   }, [refresh]);
 
+  useEffect(() => {
+    if (!isAuthenticated) return undefined;
+    const poll = () => {
+      if (document.visibilityState === "visible") refresh({ background: true });
+    };
+    // Only load resources used by this screen and never overlap polling requests.
+    const interval = window.setInterval(
+      poll,
+      pathname === "/organization/processing" ? 5000 : 20000,
+    );
+    document.addEventListener("visibilitychange", poll);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", poll);
+    };
+  }, [isAuthenticated, pathname, refresh]);
+
   const mutate = useCallback(
     async (path, options) => {
       const result = await api(path, options);
-      await refresh();
+      await activeRequest.current?.promise;
+      await refresh({ background: true });
       return result;
     },
     [refresh],
@@ -216,6 +298,8 @@ export function PlatformProvider({ children }) {
       ...data,
       loading,
       error,
+      lastUpdated,
+      hasLoaded: loadedScope === scopeKey,
       refresh,
       addOrganization: (input) =>
         mutate(
@@ -243,6 +327,16 @@ export function PlatformProvider({ children }) {
         mutate("/organization/events", {
           method: "POST",
           body: JSON.stringify(input),
+        }),
+      updateEventDelivery: (id, autoSend) =>
+        mutate(`/v2/events/${id}/delivery-settings`, {
+          method: "PATCH",
+          body: JSON.stringify({ auto_send_gallery: autoSend }),
+        }),
+      approveEventDelivery: (id) =>
+        mutate(`/v2/events/${id}/deliveries/send`, {
+          method: "POST",
+          headers: { "Idempotency-Key": uuid() },
         }),
       deleteEvent: (id) =>
         mutate(`/organization/events/${id}`, { method: "DELETE" }),
@@ -275,7 +369,7 @@ export function PlatformProvider({ children }) {
             headers: { "Idempotency-Key": uuid() },
           },
         );
-        await refresh();
+        await refresh({ background: true });
         return response.data;
       },
       uploadPhotos: async (eventId, files, onProgress = () => {}) => {
@@ -443,7 +537,7 @@ export function PlatformProvider({ children }) {
               headers: { "Idempotency-Key": uuid() },
             },
           );
-          await refresh();
+          await refresh({ background: true });
           onProgress({
             phase: "complete",
             completed: uploadFiles.length,
@@ -471,12 +565,6 @@ export function PlatformProvider({ children }) {
           throw uploadError;
         }
       },
-      uploadPhotosLegacy: (eventId, files) => {
-        const body = new FormData();
-        body.append("event_id", eventId);
-        files.forEach((file) => body.append("files", file));
-        return mutate("/organization/photos", { method: "POST", body });
-      },
       sendDelivery: (participantId) =>
         mutate(`/organization/deliveries/${participantId}/send`, {
           method: "POST",
@@ -487,7 +575,17 @@ export function PlatformProvider({ children }) {
           body: JSON.stringify(input),
         }),
     }),
-    [data, error, loading, mutate, refresh, user?.role],
+    [
+      data,
+      error,
+      lastUpdated,
+      loadedScope,
+      scopeKey,
+      loading,
+      mutate,
+      refresh,
+      user?.role,
+    ],
   );
   return (
     <PlatformContext.Provider value={value}>

@@ -3,15 +3,20 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from sqlalchemy import delete, select, text
-from sqlalchemy.orm import Session
+from sqlalchemy import delete, func, select, text
+from sqlalchemy.orm import Session, joinedload
 
 from .config import settings
 from .models import (
+    Event,
     FaceDetection,
     FaceEnrollment,
     FaceMatch,
+    GalleryExport,
+    Organization,
     Participant,
+    ProcessingJob,
+    StorageUsageLedger,
     UniqueFace,
     UniqueFacePhoto,
     utcnow,
@@ -19,26 +24,40 @@ from .models import (
 
 
 def cosine(left: list[float], right: list[float]) -> float:
+    if len(left) != len(right) or not all(math.isfinite(value) for value in [*left, *right]):
+        return 0.0
     dot = sum(a * b for a, b in zip(left, right))
     norm_left = math.sqrt(sum(value * value for value in left))
     norm_right = math.sqrt(sum(value * value for value in right))
-    return dot / (norm_left * norm_right) if norm_left and norm_right else 0.0
+    return max(-1.0, min(1.0, dot / (norm_left * norm_right))) if norm_left and norm_right else 0.0
 
 
-def normalized_centroid(embeddings: list[list[float]]) -> list[float]:
+def validate_embedding(embedding: list[float], dimensions: int = 512) -> None:
+    if (
+        not isinstance(embedding, list)
+        or len(embedding) != dimensions
+        or not all(isinstance(value, (int, float)) and math.isfinite(value) for value in embedding)
+        or not any(embedding)
+    ):
+        raise ValueError("Face embedding must be a finite, nonzero vector of the expected dimension")
+
+
+def embedding_sum(embeddings: list[list[float]]) -> list[float]:
     if not embeddings:
         return []
     dimensions = len(embeddings[0])
-    average = [sum(embedding[index] for embedding in embeddings) / len(embeddings) for index in range(dimensions)]
-    norm = math.sqrt(sum(value * value for value in average))
-    return [value / norm for value in average] if norm else average
+    result = [0.0] * dimensions
+    for embedding in embeddings:
+        validate_embedding(embedding, dimensions)
+        norm = math.hypot(*embedding)
+        result = [current + value / norm for current, value in zip(result, embedding)]
+    return result
 
 
-def merge_centroid(centroid: list[float], count: int, embedding: list[float]) -> list[float]:
-    if not centroid or count < 1:
-        return normalized_centroid([embedding])
-    average = [((current * count) + incoming) / (count + 1) for current, incoming in zip(centroid, embedding)]
-    return normalized_centroid([average])
+def normalized_centroid(embeddings: list[list[float]]) -> list[float]:
+    total = embedding_sum(embeddings)
+    norm = math.hypot(*total)
+    return [value / norm for value in total] if norm else total
 
 
 @dataclass(frozen=True)
@@ -101,14 +120,12 @@ def prepare_photo_reindex(db: Session, event_id: str, photo_id: str) -> list[Uni
     """Remove stale derived rows for a reprocessed photo and repair its clusters."""
 
     lock_event_index(db, event_id)
-    affected_ids = set(
-        db.scalars(
-            select(FaceDetection.unique_face_id).where(
-                FaceDetection.photo_id == photo_id,
-                FaceDetection.unique_face_id.is_not(None),
-            )
-        ).all()
-    )
+    existing_detections = db.execute(
+        select(FaceDetection.id, FaceDetection.unique_face_id).where(FaceDetection.photo_id == photo_id)
+    ).all()
+    affected_ids = {cluster_id for _, cluster_id in existing_detections if cluster_id}
+    if existing_detections:
+        invalidate_event_exports(db, event_id)
     if affected_ids:
         db.execute(delete(UniqueFacePhoto).where(UniqueFacePhoto.photo_id == photo_id))
     db.execute(delete(FaceDetection).where(FaceDetection.photo_id == photo_id))
@@ -121,16 +138,56 @@ def prepare_photo_reindex(db: Session, event_id: str, photo_id: str) -> list[Uni
         embeddings = db.scalars(
             select(FaceDetection.embedding).where(FaceDetection.unique_face_id == unique_face_id)
         ).all()
-        if not embeddings:
-            db.delete(unique_face)
-            continue
-        centroid = normalized_centroid(embeddings)
-        unique_face.centroid_embedding = centroid
-        unique_face.centroid_vector = centroid
+        if embeddings:
+            centroid = normalized_centroid(embeddings)
+            unique_face.centroid_embedding = centroid
+            unique_face.centroid_vector = centroid
+        unique_face.centroid_sum = embedding_sum(embeddings)
         unique_face.occurrence_count = len(embeddings)
         unique_face.updated_at = utcnow()
     db.flush()
     return list(db.scalars(select(UniqueFace).where(UniqueFace.event_id == event_id).with_for_update()).all())
+
+
+def finish_photo_reindex(db: Session, unique_faces: list[UniqueFace]) -> None:
+    for unique_face in unique_faces:
+        if not unique_face.occurrence_count:
+            db.delete(unique_face)
+    db.flush()
+
+
+def invalidate_event_exports(db: Session, event_id: str, *, participant_id: str | None = None) -> None:
+    """Revoke cached photos and release quota while the caller holds the event lock."""
+    from .integrations import storage
+
+    db.flush()
+    query = select(GalleryExport).where(GalleryExport.event_id == event_id)
+    if participant_id:
+        query = query.where(GalleryExport.participant_id == participant_id)
+    exports = db.scalars(query).all()
+    released = 0
+    for export in exports:
+        if export.storage_key:
+            storage.delete(export.storage_key)
+            released += export.size_bytes
+        export.status = "EXPIRED"
+        export.expires_at = utcnow()
+        export.storage_key = None
+        export.size_bytes = 0
+        job = db.get(ProcessingJob, export.processing_job_id)
+        if job and job.status in {"queued", "RETRY_SCHEDULED", "processing"}:
+            job.status = "CANCEL_REQUESTED" if job.status == "processing" else "CANCELLED"
+    if released:
+        organization = db.scalar(
+            select(Organization)
+            .where(Organization.id == exports[0].organization_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        organization.storage_used_bytes = max(0, organization.storage_used_bytes - released)
+        db.add(
+            StorageUsageLedger(organization_id=organization.id, event_id=event_id, operation="DELETE", bytes=-released)
+        )
 
 
 def index_detection(
@@ -144,7 +201,14 @@ def index_detection(
 
     if detection.quality_class == "REJECTED":
         return None
-    compatible = [item for item in unique_faces if item.model_version == settings.embedder_model_version]
+    validate_embedding(embedding)
+    compatible = [
+        item
+        for item in unique_faces
+        if item.model_version == detection.embedding_model_version
+        and item.event_id == detection.event_id
+        and item.organization_id == detection.organization_id
+    ]
     best = max(
         compatible,
         key=lambda item: cosine(embedding, item.centroid_embedding),
@@ -157,16 +221,24 @@ def index_detection(
             organization_id=detection.organization_id,
             event_id=detection.event_id,
             centroid_embedding=centroid,
+            centroid_sum=centroid,
             centroid_vector=centroid,
             occurrence_count=1,
             model_name="adaface-ir101-ms1mv2",
-            model_version=settings.embedder_model_version,
+            model_version=detection.embedding_model_version,
         )
         db.add(best)
         db.flush()
         unique_faces.append(best)
     else:
-        centroid = merge_centroid(best.centroid_embedding, best.occurrence_count, embedding)
+        total = best.centroid_sum
+        if total is None:
+            total = embedding_sum(
+                list(db.scalars(select(FaceDetection.embedding).where(FaceDetection.unique_face_id == best.id)).all())
+            )
+        incoming = normalized_centroid([embedding])
+        best.centroid_sum = [a + b for a, b in zip(total or [0.0] * len(incoming), incoming)]
+        centroid = normalized_centroid([best.centroid_sum])
         best.centroid_embedding = centroid
         best.centroid_vector = centroid
         best.occurrence_count += 1
@@ -193,36 +265,41 @@ def refresh_enrollment_matches(
     db: Session,
     participant: Participant,
     embedding: list[float],
+    previous_embedding: list[float] | None = None,
 ) -> dict[str, int]:
     """Match a newly enrolled face from the database index without reading photos."""
 
+    validate_embedding(embedding)
+    db.scalar(select(Event.id).where(Event.id == participant.event_id).with_for_update())
+    lock_event_index(db, participant.event_id)
     db.flush()
-    distance = UniqueFace.centroid_vector.cosine_distance(embedding)
-    candidate_ids = set(
-        db.scalars(
-            select(UniqueFace.id)
-            .where(
-                UniqueFace.event_id == participant.event_id,
-                UniqueFace.centroid_vector.is_not(None),
-                distance <= 1 - settings.match_auto_threshold,
-            )
-            .order_by(distance)
-        ).all()
-    )
-    # Include prior assignments so replacing an enrollment cannot leave stale
-    # automatic matches behind when the new embedding no longer agrees.
+    # Recheck individual detections and runner-up candidates before granting access.
+    candidate_ids: set[str] = set()
+    for query_embedding in [embedding, previous_embedding]:
+        if query_embedding is None:
+            continue
+        validate_embedding(query_embedding)
+        distance = FaceDetection.embedding_vector.cosine_distance(query_embedding)
+        candidate_ids.update(
+            db.scalars(
+                select(FaceDetection.id).where(
+                    FaceDetection.event_id == participant.event_id,
+                    FaceDetection.organization_id == participant.organization_id,
+                    FaceDetection.embedding_model_version == settings.embedder_model_version,
+                    FaceDetection.embedding_vector.is_not(None),
+                    distance <= 1 - max(0.0, settings.match_auto_threshold - settings.match_runner_up_margin),
+                )
+            ).all()
+        )
     candidate_ids.update(
-        value
-        for value in db.scalars(
-            select(FaceDetection.unique_face_id)
+        db.scalars(
+            select(FaceDetection.id)
             .join(FaceMatch, FaceMatch.detection_id == FaceDetection.id)
             .where(
                 FaceMatch.event_id == participant.event_id,
                 FaceMatch.participant_id == participant.id,
-                FaceDetection.unique_face_id.is_not(None),
             )
         ).all()
-        if value
     )
     if not candidate_ids:
         return {"unique_faces": 0, "photos": 0, "needs_review": 0}
@@ -233,46 +310,47 @@ def refresh_enrollment_matches(
             .join(Participant)
             .where(
                 Participant.event_id == participant.event_id,
+                Participant.organization_id == participant.organization_id,
                 FaceEnrollment.status == "valid",
                 FaceEnrollment.deleted_at.is_(None),
+                FaceEnrollment.expires_at.is_(None) | (FaceEnrollment.expires_at > utcnow()),
+                FaceEnrollment.model_name == "adaface-ir101-ms1mv2",
+                FaceEnrollment.model_version == settings.embedder_model_version,
             )
         ).all()
     )
-    unique_faces = db.scalars(select(UniqueFace).where(UniqueFace.id.in_(candidate_ids))).all()
+    detections = db.scalars(
+        select(FaceDetection).where(FaceDetection.id.in_(candidate_ids)).options(joinedload(FaceDetection.match))
+    ).all()
     matched_unique_faces: set[str] = set()
     matched_photos: set[str] = set()
-    for unique_face in unique_faces:
-        for detection in unique_face.detections:
-            decision = decide_match(
-                unique_face.centroid_embedding,
-                enrollments,
-                detection.quality_class,
+    for detection in detections:
+        compatible = enrollments if detection.embedding_model_version == settings.embedder_model_version else []
+        decision = decide_match(detection.embedding, compatible, detection.quality_class)
+        match = detection.match
+        if not match:
+            match = FaceMatch(
+                organization_id=detection.organization_id,
+                event_id=detection.event_id,
+                detection_id=detection.id,
+                confidence=decision.best_score,
+                state=decision.state,
             )
-            match = detection.match
-            if not match:
-                match = FaceMatch(
-                    organization_id=detection.organization_id,
-                    event_id=detection.event_id,
-                    detection_id=detection.id,
-                    confidence=decision.best_score,
-                    state=decision.state,
-                )
-                db.add(match)
-            match.participant_id = decision.participant_id
-            match.confidence = decision.best_score
-            match.second_best_score = decision.second_best_score
-            match.margin = decision.margin
-            match.state = decision.state
-            match.decision_source = "AUTO"
-            match.model_name = "adaface-ir101-ms1mv2"
-            match.model_version = settings.embedder_model_version
-            match.threshold_profile_version = settings.threshold_profile_version
-            if decision.participant_id == participant.id:
-                if decision.state == "high":
-                    matched_unique_faces.add(unique_face.id)
-                    matched_photos.add(detection.photo_id)
-    # SessionLocal disables autoflush. Flush here so callers can immediately
-    # query the complete replacement match set for the enrollment response.
+            db.add(match)
+        match.participant_id = decision.participant_id
+        match.confidence = decision.best_score
+        match.second_best_score = decision.second_best_score
+        match.margin = decision.margin
+        match.state = decision.state
+        match.decision_source = "AUTO"
+        match.model_name = "adaface-ir101-ms1mv2"
+        match.model_version = settings.embedder_model_version
+        match.threshold_profile_version = settings.threshold_profile_version
+        if decision.participant_id == participant.id and decision.state == "high":
+            if detection.unique_face_id:
+                matched_unique_faces.add(detection.unique_face_id)
+            matched_photos.add(detection.photo_id)
+    invalidate_event_exports(db, participant.event_id)
     db.flush()
     return {
         "unique_faces": len(matched_unique_faces),
@@ -297,18 +375,13 @@ def unique_face_stats(
     if event_id:
         face_filters.append(UniqueFace.event_id == event_id)
         detection_filters.append(FaceDetection.event_id == event_id)
-    face_ids = set(db.scalars(select(UniqueFace.id).where(*face_filters)).all())
-    states_by_face: dict[str, set[str]] = {}
-    for unique_face_id, state in db.execute(
-        select(FaceDetection.unique_face_id, FaceMatch.state)
-        .join(FaceMatch, FaceMatch.detection_id == FaceDetection.id)
-        .where(*detection_filters)
-    ).all():
-        states_by_face.setdefault(unique_face_id, set()).add(state)
-    high = {face_id for face_id, states in states_by_face.items() if "high" in states}
-    return {
-        "unique_faces": len(face_ids),
-        "high": len(high),
-        "review": 0,
-        "low": len(face_ids - high),
-    }
+    total = db.scalar(select(func.count(UniqueFace.id)).where(*face_filters)) or 0
+    high = (
+        db.scalar(
+            select(func.count(func.distinct(FaceDetection.unique_face_id)))
+            .join(FaceMatch, FaceMatch.detection_id == FaceDetection.id)
+            .where(*detection_filters, FaceMatch.state == "high")
+        )
+        or 0
+    )
+    return {"unique_faces": total, "high": high, "review": 0, "low": total - high}

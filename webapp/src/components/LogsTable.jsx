@@ -2,7 +2,7 @@ import useInfiniteScroll from "../hooks/useInfiniteScroll";
 
 const LEVEL_TONE = { info: "success", warning: "warning", danger: "danger" };
 
-export default function LogsTable({ logs, title, subtitle }) {
+export default function LogsTable({ logs, total, title, subtitle }) {
   const logsTable = useInfiniteScroll(logs, `${title} records`);
 
   return (
@@ -11,6 +11,10 @@ export default function LogsTable({ logs, title, subtitle }) {
         <div>
           <h2>{title}</h2>
           <p>{subtitle}</p>
+          <p>
+            Showing the latest {logs.length.toLocaleString()} of{" "}
+            {(total ?? logs.length).toLocaleString()} audit records
+          </p>
         </div>
       </div>
 
@@ -45,6 +49,9 @@ export default function LogsTable({ logs, title, subtitle }) {
             ))}
           </tbody>
         </table>
+        {!logs.length ? (
+          <p className="empty-note">No audit activity recorded yet.</p>
+        ) : null}
       </div>
     </div>
   );

@@ -2,11 +2,7 @@
 
 This document is the source of truth for the FDX product workflow. FDX is a multi-tenant event-photo delivery platform in which an organization imports event participants, securely enrolls their faces, processes event photographs, and privately delivers matched photographs.
 
-The original architecture sketch is retained for historical and visual reference:
-
-![Original FDX architecture sketch](workflow.png)
-
-The diagrams below normalize the sketch around one login, role-based access, organization tenancy, asynchronous processing, and private delivery without removing any of the original workflow requirements.
+The Mermaid diagrams below describe one login, role-based access, organization tenancy, asynchronous processing, and private delivery.
 
 ## 1. Overall FDX workflow
 
@@ -70,18 +66,18 @@ Organization
 
 The organization record contains at least:
 
-| Field | Purpose |
-| --- | --- |
-| `id` | Organization identifier |
-| `name` | College or company name |
-| `type` | `COLLEGE` or `COMPANY` |
-| `email` | Primary contact email |
-| `storage_limit` | Allocated storage quota |
-| `storage_used` | Current accounted usage |
-| `retention_days` | Default retention policy |
-| `status` | Active, suspended, or expired state |
-| `created_at` | Creation timestamp |
-| `expires_at` | Optional account/subscription expiry |
+| Field            | Purpose                              |
+| ---------------- | ------------------------------------ |
+| `id`             | Organization identifier              |
+| `name`           | College or company name              |
+| `type`           | `COLLEGE` or `COMPANY`               |
+| `email`          | Primary contact email                |
+| `storage_limit`  | Allocated storage quota              |
+| `storage_used`   | Current accounted usage              |
+| `retention_days` | Default retention policy             |
+| `status`         | Active, suspended, or expired state  |
+| `created_at`     | Creation timestamp                   |
+| `expires_at`     | Optional account/subscription expiry |
 
 ```mermaid
 flowchart TD
@@ -123,13 +119,13 @@ Storage quota, retention, and account expiry are primarily controlled by the FDX
 
 Example organization summary:
 
-| Metric | Example |
-| --- | --- |
-| Organization | College A |
-| Storage | 120 GB / 200 GB |
-| Retention | 90 days |
-| Events | 28 |
-| Next expiry | 24 Aug 2026 |
+| Metric       | Example         |
+| ------------ | --------------- |
+| Organization | College A       |
+| Storage      | 120 GB / 200 GB |
+| Retention    | 90 days         |
+| Events       | 28              |
+| Next expiry  | 24 Aug 2026     |
 
 The Admin can configure:
 
@@ -203,12 +199,12 @@ flowchart TD
 
 Example event:
 
-| Field | Value |
-| --- | --- |
-| Event | GDG DevFest 2026 |
+| Field        | Value                           |
+| ------------ | ------------------------------- |
+| Event        | GDG DevFest 2026                |
 | Organization | Chennai Institute of Technology |
-| Date | 12 August 2026 |
-| Status | Preparing |
+| Date         | 12 August 2026                  |
+| Status       | Preparing                       |
 
 ## 9. Participant upload
 
@@ -232,15 +228,15 @@ flowchart LR
 
 Each participant record contains approximately:
 
-| Field | Purpose |
-| --- | --- |
-| `id` | Participant identifier |
-| `event_id` | Parent event |
-| `organization_id` | Tenant boundary |
-| `name` | Participant name |
-| `email` | Delivery and enrollment email |
+| Field               | Purpose                             |
+| ------------------- | ----------------------------------- |
+| `id`                | Participant identifier              |
+| `event_id`          | Parent event                        |
+| `organization_id`   | Tenant boundary                     |
+| `name`              | Participant name                    |
+| `email`             | Delivery and enrollment email       |
 | `enrollment_status` | Invitation/consent/enrollment state |
-| `delivery_status` | Gallery delivery state |
+| `delivery_status`   | Gallery delivery state              |
 
 ## 10. Face enrollment email
 
@@ -340,21 +336,22 @@ flowchart TD
     Faces --> Align[Crop + Align]
     Align --> Ada[AdaFace]
     Ada --> Embeddings[Generate Face Embeddings]
-    Embeddings --> Compare[Compare with Enrolled Participants]
+    Embeddings --> Persist[Store detections and event-scoped unique face IDs]
+    Persist --> Link[Link unique faces to their photos]
+    Link --> Compare[Compare with Persisted Participant Embeddings]
     Compare --> Score[Similarity Score]
 ```
 
-The repository's existing RetinaFace → AdaFace recognition path and cosine-similarity matching directly implement this architecture.
+Each successfully processed photo retains its face embeddings, bounding boxes, landmarks, quality measurements, and detector/embedder versions in PostgreSQL. Compatible appearances are grouped under an event-scoped UUID in `unique_faces`; `unique_face_photos` records every photo containing that cluster. New selfies use this persisted index without rerunning detection or recognition on processed event photos. Explicit photo reprocessing remains available for retries or model changes.
 
 ## 14. Face matching
 
-Participant enrollment embeddings are compared with every detected face embedding in the same event.
+Participant enrollment embeddings are compared with stored face embeddings in the same event and embedding-model version. A new selfie requires one inference request to produce its embedding. Gallery reads use persisted matches and require no inference.
 
 ```mermaid
 flowchart TD
     Selfie[Participant Selfie] --> ParticipantEmbedding[Participant Embedding]
-    EventPhoto[Event Photo] --> Detect[Detect Faces]
-    Detect --> FaceEmbeddings[Face Embeddings]
+    Database[(Persisted Event Face Index)] --> FaceEmbeddings[Compatible Stored Face Embeddings]
     ParticipantEmbedding --> Compare[Cosine Similarity Comparison]
     FaceEmbeddings --> Compare
     Compare --> Decision{Meets confidence policy?}
@@ -381,51 +378,54 @@ Multiple participants can naturally appear in the same photograph, so a photo ca
 
 ## 15. Confidence handling
 
-Do not immediately accept every similarity result. Use three confidence states:
+Only matches that meet the configured similarity threshold, face-quality rules, and separation from the runner-up participant enter a private gallery:
 
 ```mermaid
 flowchart LR
-    Score[Similarity Score] --> Policy{Confidence Band}
-    Policy -->|High| Auto[Automatically Match]
-    Policy -->|Medium| Review[Review / Stricter Verification]
-    Policy -->|Low| Unknown[Unknown]
+    Score[Similarity Score] --> Policy{Threshold, quality and runner-up checks pass?}
+    Policy -->|Yes| Auto[Automatically Match]
+    Policy -->|No| Unknown[Unmatched or Rejected]
 ```
 
-The matching configuration is deliberately conservative. Similarity thresholds must be calibrated with actual camera and event data.
+The defaults require cosine similarity of at least 0.86 and a runner-up margin of 0.10; low-resolution faces add 0.05 to the similarity requirement. Similarity thresholds must be calibrated with actual camera and event data. Similarity scores are not identity probabilities. Clustering thresholds group appearances; individual detections still pass the gallery admission rules.
 
 ## 16. Results dashboard
 
 An event dashboard should summarize upload, enrollment, processing, matching, and delivery. Example metrics:
 
-| Metric | Example value |
-| --- | ---: |
-| Photos uploaded | 3,482 |
-| Faces detected | 8,920 |
-| Participants | 672 |
-| Faces submitted | 601 |
-| Participants matched | 574 |
-| Unmatched | 27 |
-| Emails delivered | 548 |
-| Processing | 26 |
+| Metric               | Example value |
+| -------------------- | ------------: |
+| Photos uploaded      |         3,482 |
+| Faces detected       |         8,920 |
+| Participants         |           672 |
+| Faces submitted      |           601 |
+| Participants matched |           574 |
+| Unmatched            |            27 |
+| Emails delivered     |           548 |
+| Processing           |            26 |
 
 The event advances through:
 
 ```mermaid
 flowchart LR
-    Uploaded --> Processing --> Matching --> Ready --> Delivered
+    Uploaded --> Processing --> Matching --> Complete{All uploads and photos complete?}
+    Complete -->|Yes| Policy{Automatic sending enabled?}
+    Policy -->|No| Approval[Organization admin approval]
+    Policy -->|Yes| Queued[Gallery emails queued]
+    Approval --> Queued --> Sent[Gallery emails sent]
 ```
 
 Event-level results may be represented across dashboard pages, but together they must expose the complete event state and the metrics above.
 
 ## 17. Showing photos to participants
 
-After a participant submits a selfie, FDX shows approved matches directly on the enrollment page. The original enrollment link can be reopened for 24 hours; no separate result email is required.
+After a participant submits a selfie, FDX shows eligible matches directly on the enrollment page. The original enrollment link can be reopened until its displayed expiry. Gallery result emails are sent only after every upload and face-processing job completes successfully, followed by organization administrator approval or the event's optional automatic-send policy. New events default to manual approval.
 
 ```mermaid
 flowchart TD
     Participant[Participant] --> Found[Matched Photos Found]
     Found --> Gallery[Render Inline Private Gallery]
-    Gallery --> Open[Reopen Enrollment Link Within 24 Hours]
+    Gallery --> Open[Reopen Enrollment Link Before Expiry]
     Open --> Secure[Secure FDX Results]
     Secure --> Selected[Download Selected]
     Secure --> All[Download All]
@@ -433,7 +433,7 @@ flowchart TD
 
 The participant sees a private grid of matched photographs on the same page, with per-photo download actions.
 
-The enrollment link expires after 24 hours. Originals and thumbnails remain protected behind participant-scoped access checks.
+Enrollment and gallery links use their configured expiry. Originals and thumbnails remain protected behind participant-scoped access checks. New uploads or processing attempts clear prior approval and pause queued gallery emails; failed or cancelled photos require a successful retry before delivery.
 
 ## 18. Full participant workflow
 
@@ -462,8 +462,16 @@ sequenceDiagram
     Queue->>ML: Process event photos
     ML->>ML: Detect faces and generate embeddings
     ML->>API: Store confidence-scored matches
+    API->>API: Confirm all uploads and processing complete
+    alt Manual approval (default)
+        Admin->>API: Approve gallery emails
+    else Automatic sending enabled
+        API->>API: Apply event automatic-send policy
+    end
+    API->>Email: Queue private gallery result emails
+    Email-->>Attendee: Private gallery link
     Attendee->>API: View matched photos on enrollment page
-    Attendee->>API: Reopen or download for up to 24 hours
+    Attendee->>API: Reopen or download before link expiry
 ```
 
 ## 19. Recommended layered architecture
@@ -532,19 +540,19 @@ flowchart TB
 
 ### Layer responsibilities
 
-| Layer | Responsibility |
-| --- | --- |
-| Authentication | One login, JWT/session issuance, role and tenant resolution |
-| Admin frontend | Global platform, organization, quota, retention, and health management |
+| Layer                 | Responsibility                                                                     |
+| --------------------- | ---------------------------------------------------------------------------------- |
+| Authentication        | One login, JWT/session issuance, role and tenant resolution                        |
+| Admin frontend        | Global platform, organization, quota, retention, and health management             |
 | Organization frontend | Events, participants, uploads, processing, matches, deliveries, logs, and settings |
-| NGINX | Routing, upload controls, reverse proxying, and rate limiting |
-| FastAPI | Auth, tenancy, requests, metadata, orchestration, and secure media endpoints |
-| PostgreSQL | Authoritative application state and durable job fallback |
-| Redis | Login rate limiting and health caching |
-| Kafka | Asynchronous event-photo processing jobs |
-| Face processing | RetinaFace detection, alignment, AdaFace embeddings, and matching |
-| External services | Private object storage, email delivery, retention, and cleanup |
-| Deployment | Docker locally and the AWS production infrastructure stack |
+| NGINX                 | Routing, upload controls, reverse proxying, and rate limiting                      |
+| FastAPI               | Auth, tenancy, requests, metadata, orchestration, and secure media endpoints       |
+| PostgreSQL            | Authoritative application state and durable job fallback                           |
+| Redis                 | Login rate limiting and health caching                                             |
+| Kafka                 | Asynchronous event-photo processing jobs                                           |
+| Face processing       | RetinaFace detection, alignment, AdaFace embeddings, and matching                  |
+| External services     | Private object storage, email delivery, retention, and cleanup                     |
+| Deployment            | Docker locally and the AWS production infrastructure stack                         |
 
 ## 20. Required terminology and diagram corrections
 
@@ -574,23 +582,23 @@ Apply these terminology rules everywhere:
 
 The clean permission model is:
 
-| Function | Super Admin | Organization Admin | Staff |
-| --- | :---: | :---: | :---: |
-| Login | ✓ | ✓ | ✓ |
-| Create organizations | ✓ | — | — |
-| Delete/suspend organizations | ✓ | — | — |
-| Set storage quotas | ✓ | — | — |
-| Set retention policy | ✓ | — | — |
-| Create organization admins | ✓ | — | — |
-| View global system stats | ✓ | — | — |
-| Create events | — | ✓ | Permission-scoped |
-| Upload participants | — | ✓ | Permission-scoped |
-| Upload event photos | — | ✓ | ✓ when granted |
-| Process faces | — | ✓ | ✓ when granted |
-| View matches | — | ✓ | Read-only when granted |
-| Send participant emails | — | ✓ | — unless granted |
-| View organization logs | Limited/global | ✓ | Read-only when granted |
-| Delete event | Optional | ✓ | — |
+| Function                     |  Super Admin   | Organization Admin |         Staff          |
+| ---------------------------- | :------------: | :----------------: | :--------------------: |
+| Login                        |       ✓        |         ✓          |           ✓            |
+| Create organizations         |       ✓        |         —          |           —            |
+| Delete/suspend organizations |       ✓        |         —          |           —            |
+| Set storage quotas           |       ✓        |         —          |           —            |
+| Set retention policy         |       ✓        |         —          |           —            |
+| Create organization admins   |       ✓        |         —          |           —            |
+| View global system stats     |       ✓        |         —          |           —            |
+| Create events                |       —        |         ✓          |   Permission-scoped    |
+| Upload participants          |       —        |         ✓          |   Permission-scoped    |
+| Upload event photos          |       —        |         ✓          |     ✓ when granted     |
+| Process faces                |       —        |         ✓          |     ✓ when granted     |
+| View matches                 |       —        |         ✓          | Read-only when granted |
+| Send participant emails      |       —        |         ✓          |    — unless granted    |
+| View organization logs       | Limited/global |         ✓          | Read-only when granted |
+| Delete event                 |    Optional    |         ✓          |           —            |
 
 Staff permissions are optional extensions to the minimum `super_admin`/`org_admin` model. Every permitted Staff action remains tenant-scoped.
 
@@ -605,7 +613,12 @@ erDiagram
     EVENT ||--o{ PARTICIPANT : includes
     PARTICIPANT ||--o| FACE_ENROLLMENT : submits
     EVENT ||--o{ PHOTO : contains
+    EVENT ||--o{ UNIQUE_FACE : indexes
     PHOTO ||--o{ FACE_DETECTION : produces
+    UNIQUE_FACE o|--o{ FACE_DETECTION : groups
+    UNIQUE_FACE ||--o{ UNIQUE_FACE_PHOTO : appears_in
+    PHOTO ||--o{ UNIQUE_FACE_PHOTO : contains
+    FACE_DETECTION ||--o| FACE_MATCH : scores
     PARTICIPANT ||--o{ FACE_MATCH : receives
     PHOTO ||--o{ FACE_MATCH : appears_in
     PARTICIPANT ||--o{ DELIVERY : receives
@@ -623,6 +636,8 @@ participants
 face_enrollments
 photos
 face_detections
+unique_faces
+unique_face_photos
 face_matches
 deliveries
 audit_logs

@@ -1,21 +1,17 @@
-from pathlib import Path
 from math import ceil
-from zipfile import ZIP_DEFLATED, ZipFile
+from pathlib import Path
 from xml.etree import ElementTree as ET
+from zipfile import ZIP_DEFLATED, ZipFile
 
-from openpyxl import Workbook, load_workbook
+from openpyxl import Workbook
 from openpyxl.chart import BarChart, DoughnutChart, Reference
 from openpyxl.formatting.rule import CellIsRule, FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
-
 ROOT = Path(__file__).resolve().parents[1]
-REPORTS_DIR = ROOT / "docs" / "reports" / "aws-autoscaling"
-OUT = REPORTS_DIR / "aws_autoscaling_cost_report.xlsx"
-GOOGLE_OUT = REPORTS_DIR / "aws_autoscaling_cost_report_google_sheets.xlsx"
-GOOGLE_STATIC_OUT = REPORTS_DIR / "aws_autoscaling_cost_report_google_sheets_static.xlsx"
+OUTPUT = ROOT / "docs" / "aws-cost-estimate.xlsx"
 
 
 NAVY = "17365D"
@@ -65,11 +61,6 @@ def style_input(cell):
     cell.border = Border(left=THIN_GRAY, right=THIN_GRAY, top=THIN_GRAY, bottom=THIN_GRAY)
 
 
-def style_formula(cell):
-    cell.fill = PatternFill("solid", fgColor=GRAY)
-    cell.border = Border(left=THIN_GRAY, right=THIN_GRAY, top=THIN_GRAY, bottom=THIN_GRAY)
-
-
 def apply_table_borders(ws, min_row, max_row, min_col, max_col):
     for row in ws.iter_rows(min_row=min_row, max_row=max_row, min_col=min_col, max_col=max_col):
         for cell in row:
@@ -78,42 +69,86 @@ def apply_table_borders(ws, min_row, max_row, min_col, max_col):
 
 
 def fmt_currency(cell):
-    cell.number_format = '$#,##0.00;[Red]($#,##0.00);-'
+    cell.number_format = "$#,##0.00;[Red]($#,##0.00);-"
 
 
 def fmt_currency0(cell):
-    cell.number_format = '$#,##0;[Red]($#,##0);-'
+    cell.number_format = "$#,##0;[Red]($#,##0);-"
 
 
 def fmt_number(cell):
-    cell.number_format = '#,##0.00;[Red](#,##0.00);-'
+    cell.number_format = "#,##0.00;[Red](#,##0.00);-"
 
 
 def fmt_int(cell):
-    cell.number_format = '#,##0;[Red](#,##0);-'
+    cell.number_format = "#,##0;[Red](#,##0);-"
 
 
 def fmt_percent(cell):
-    cell.number_format = '0.0%'
+    cell.number_format = "0.0%"
 
 
 def calculated_values():
     """Return cached formula results so previews show useful values before Excel recalculates."""
     prices = {
-        "hours": 730, "months": 12, "archive": 90, "days": 365, "baseline_db": 100, "fx": 86.0,
-        "asg_max": 4, "rds_max": 1000, "ec2": 0.0896, "ebs": 0.0912, "root_gb": 100,
-        "alb_hour": 0.0239, "alb_lcu": 0.008, "nat_hour": 0.056, "nat_gb": 0.056,
-        "rds_compute": 0.167, "rds_storage": 0.262, "rds_backup": 0.095,
-        "redis": 0.041, "redis_nodes": 2, "msk": 0.0491, "msk_brokers": 2,
-        "msk_storage": 0.114, "msk_gb": 100, "s3_std": 0.025, "s3_std_cap1": 51200,
-        "s3_std2": 0.024, "s3_std_cap2": 512000, "s3_std3": 0.023, "s3_gir": 0.005,
-        "s3_req": 0.005, "gir_retrieval": 0.03, "egress1": 0.1093, "egress_free": 100,
-        "egress_cap1": 10240, "egress2": 0.085, "egress_cap2": 51200,
-        "egress3": 0.082, "egress_cap3": 153600, "egress4": 0.080, "ses": 0.15,
-        "secret": 0.40, "secret_count": 4, "secret_api": 0.05, "secret_calls": 100000,
-        "ecr_gb": 10, "ecr": 0.10, "cw_base": 1, "cw_ingest": 0.67, "cw_store": 0.03,
-        "cross_az": 0.01, "lambda": 0.10, "ipv4": 0.005, "ipv4_count": 3,
-        "asg_cpu": 0.60, "t3_baseline": 0.30, "t3_vcpu": 2, "cpu_credit": 0.05,
+        "hours": 730,
+        "months": 12,
+        "archive": 90,
+        "days": 365,
+        "baseline_db": 100,
+        "fx": 86.0,
+        "asg_max": 4,
+        "rds_max": 1000,
+        "ec2": 0.0896,
+        "ebs": 0.0912,
+        "root_gb": 100,
+        "alb_hour": 0.0239,
+        "alb_lcu": 0.008,
+        "nat_hour": 0.056,
+        "nat_gb": 0.056,
+        "rds_compute": 0.167,
+        "rds_storage": 0.262,
+        "rds_backup": 0.095,
+        "redis": 0.041,
+        "redis_nodes": 2,
+        "msk": 0.0491,
+        "msk_brokers": 2,
+        "msk_storage": 0.114,
+        "msk_gb": 100,
+        "s3_std": 0.025,
+        "s3_std_cap1": 51200,
+        "s3_std2": 0.024,
+        "s3_std_cap2": 512000,
+        "s3_std3": 0.023,
+        "s3_gir": 0.005,
+        "s3_req": 0.005,
+        "gir_retrieval": 0.03,
+        "egress1": 0.1093,
+        "egress_free": 100,
+        "egress_cap1": 10240,
+        "egress2": 0.085,
+        "egress_cap2": 51200,
+        "egress3": 0.082,
+        "egress_cap3": 153600,
+        "egress4": 0.080,
+        "ses": 0.15,
+        "secret": 0.40,
+        "secret_count": 4,
+        "secret_api": 0.05,
+        "secret_calls": 100000,
+        "ecr_gb": 10,
+        "ecr": 0.10,
+        "cw_base": 1,
+        "cw_ingest": 0.67,
+        "cw_store": 0.03,
+        "cross_az": 0.01,
+        "lambda": 0.10,
+        "ipv4": 0.005,
+        "ipv4_count": 3,
+        "asg_cpu": 0.60,
+        "t3_baseline": 0.30,
+        "t3_vcpu": 2,
+        "cpu_credit": 0.05,
     }
     profile_data = {
         "Low": [300, 1.30, 25, 1.05, 5, 0.15, 2.5, 0.02, 0.00, 5000, 3, 0.01, 25, 0.10, 0.00, 1],
@@ -125,8 +160,24 @@ def calculated_values():
     matrix_values = {}
     detail_lookup = {}
     for pidx, (profile, data) in enumerate(profile_data.items()):
-        (capacity, peak, media, version, egress, alb_gb, nat_gb, db_gb, backup_pct,
-         objects, requests_per_object, retrieval_pct, emails, cross_az, logs, min_instances) = data
+        (
+            capacity,
+            peak,
+            media,
+            version,
+            egress,
+            alb_gb,
+            nat_gb,
+            db_gb,
+            backup_pct,
+            objects,
+            requests_per_object,
+            retrieval_pct,
+            emails,
+            cross_az,
+            logs,
+            min_instances,
+        ) = data
         for j, orgs in enumerate(org_counts):
             row = 4 + pidx * len(org_counts) + j
             avg = max(min_instances, ceil(orgs / capacity))
@@ -137,17 +188,22 @@ def calculated_values():
             s3_gir_gb = annual_media * version * (1 - prices["archive"] / prices["days"])
             s3_standard_cost = (
                 min(s3_standard_gb, prices["s3_std_cap1"]) * prices["s3_std"]
-                + min(max(0, s3_standard_gb - prices["s3_std_cap1"]), prices["s3_std_cap2"] - prices["s3_std_cap1"]) * prices["s3_std2"]
+                + min(max(0, s3_standard_gb - prices["s3_std_cap1"]), prices["s3_std_cap2"] - prices["s3_std_cap1"])
+                * prices["s3_std2"]
                 + max(0, s3_standard_gb - prices["s3_std_cap2"]) * prices["s3_std3"]
             )
             egress_billable = max(0, orgs * egress - prices["egress_free"])
             egress_cost = (
                 min(egress_billable, prices["egress_cap1"]) * prices["egress1"]
-                + min(max(0, egress_billable - prices["egress_cap1"]), prices["egress_cap2"] - prices["egress_cap1"]) * prices["egress2"]
-                + min(max(0, egress_billable - prices["egress_cap2"]), prices["egress_cap3"] - prices["egress_cap2"]) * prices["egress3"]
+                + min(max(0, egress_billable - prices["egress_cap1"]), prices["egress_cap2"] - prices["egress_cap1"])
+                * prices["egress2"]
+                + min(max(0, egress_billable - prices["egress_cap2"]), prices["egress_cap3"] - prices["egress_cap2"])
+                * prices["egress3"]
                 + max(0, egress_billable - prices["egress_cap3"]) * prices["egress4"]
             )
-            hourly_cpu_credit = max(0, prices["asg_cpu"] - prices["t3_baseline"]) * prices["t3_vcpu"] * prices["cpu_credit"]
+            hourly_cpu_credit = (
+                max(0, prices["asg_cpu"] - prices["t3_baseline"]) * prices["t3_vcpu"] * prices["cpu_credit"]
+            )
             cost = [
                 avg * prices["hours"] * (prices["ec2"] + hourly_cpu_credit),
                 avg * prices["root_gb"] * prices["ebs"],
@@ -177,21 +233,37 @@ def calculated_values():
             total = sum(cost)
             detail_lookup[(profile, orgs)] = row
             detail_values[row] = {
-                3: avg, 4: max_size,
+                3: avg,
+                4: max_size,
                 **{5 + idx: value for idx, value in enumerate(cost)},
-                29: total, 30: total * prices["months"],
-                31: sum(cost[12:17]) / total, 32: sum(cost[0:2]) / total,
-                33: (("ASG MaxSize > current 4; " if max_size > prices["asg_max"] else "")
+                29: total,
+                30: total * prices["months"],
+                31: sum(cost[12:17]) / total,
+                32: sum(cost[0:2]) / total,
+                33: (
+                    ("ASG MaxSize > current 4; " if max_size > prices["asg_max"] else "")
                     + ("RDS storage > current 1,000 GB; " if allocated > prices["rds_max"] else "")
-                    + ("Validate RDS/Redis/MSK capacity and ML throughput" if orgs >= 10000 else " ")),
+                    + ("Validate RDS/Redis/MSK capacity and ML throughput" if orgs >= 10000 else " ")
+                ),
             }
             matrix_values[row] = {
-                3: avg, 4: max_size, 5: max(0, max_size - prices["asg_max"]),
-                6: annual_media, 7: s3_standard_gb, 8: s3_gir_gb, 9: allocated,
-                10: orgs * alb_gb, 11: orgs * egress, 12: total, 13: total * prices["months"], 14: total * prices["months"] / orgs,
-                15: (("ASG MaxSize too low; " if max_size > prices["asg_max"] else "")
+                3: avg,
+                4: max_size,
+                5: max(0, max_size - prices["asg_max"]),
+                6: annual_media,
+                7: s3_standard_gb,
+                8: s3_gir_gb,
+                9: allocated,
+                10: orgs * alb_gb,
+                11: orgs * egress,
+                12: total,
+                13: total * prices["months"],
+                14: total * prices["months"] / orgs,
+                15: (
+                    ("ASG MaxSize too low; " if max_size > prices["asg_max"] else "")
                     + ("RDS MaxAllocatedStorage too low; " if allocated > prices["rds_max"] else "")
-                    + ("Validate managed-service sizing" if orgs >= 10000 else " ")),
+                    + ("Validate managed-service sizing" if orgs >= 10000 else " ")
+                ),
             }
     summary_values = {}
     for i, orgs in enumerate(org_counts, start=6):
@@ -202,18 +274,51 @@ def calculated_values():
         base_avg = detail_values[base_row][3]
         base_max = detail_values[base_row][4]
         summary_values[i] = {
-            2: low_total, 3: base_total, 4: high_total,
-            5: low_total * prices["months"], 6: base_total * prices["months"], 7: high_total * prices["months"],
-            8: base_total / orgs, 9: base_avg, 10: base_max,
-            11: max(0, base_avg - 1) * (prices["hours"] * (prices["ec2"] + max(0, prices["asg_cpu"] - prices["t3_baseline"]) * prices["t3_vcpu"] * prices["cpu_credit"]) + prices["root_gb"] * prices["ebs"]),
-            12: (("Increase ASG MaxSize; " if base_max > prices["asg_max"] else "")
-                 + ("RDS storage limit; " if matrix_values[base_row][9] > prices["rds_max"] else "")
-                 + ("Validate all managed-service and ML limits" if orgs >= 10000 else " ")),
-            13: base_total * prices["fx"], 14: base_total * prices["months"] * prices["fx"],
+            2: low_total,
+            3: base_total,
+            4: high_total,
+            5: low_total * prices["months"],
+            6: base_total * prices["months"],
+            7: high_total * prices["months"],
+            8: base_total / orgs,
+            9: base_avg,
+            10: base_max,
+            11: max(0, base_avg - 1)
+            * (
+                prices["hours"]
+                * (
+                    prices["ec2"]
+                    + max(0, prices["asg_cpu"] - prices["t3_baseline"]) * prices["t3_vcpu"] * prices["cpu_credit"]
+                )
+                + prices["root_gb"] * prices["ebs"]
+            ),
+            12: (
+                ("Increase ASG MaxSize; " if base_max > prices["asg_max"] else "")
+                + ("RDS storage limit; " if matrix_values[base_row][9] > prices["rds_max"] else "")
+                + ("Validate all managed-service and ML limits" if orgs >= 10000 else " ")
+            ),
+            13: base_total * prices["fx"],
+            14: base_total * prices["months"] * prices["fx"],
         }
     comp_rows = {}
     base10 = detail_lookup[("Base", 10000)]
-    for idx, (start, end) in enumerate([(5, 5), (6, 6), (7, 8), (9, 10), (11, 13), (14, 14), (15, 16), (17, 21), (22, 24), (25, 25), (26, 26), (27, 27)], start=15):
+    for idx, (start, end) in enumerate(
+        [
+            (5, 5),
+            (6, 6),
+            (7, 8),
+            (9, 10),
+            (11, 13),
+            (14, 14),
+            (15, 16),
+            (17, 21),
+            (22, 24),
+            (25, 25),
+            (26, 26),
+            (27, 27),
+        ],
+        start=15,
+    ):
         comp_rows[idx] = sum(detail_values[base10][col] for col in range(start, end + 1))
     return detail_values, matrix_values, summary_values, comp_rows
 
@@ -222,9 +327,20 @@ def patch_formula_caches(path, detail_values, matrix_values, summary_values, com
     """Populate cached <v> values while retaining formulas for Excel/Calc recalculation."""
     ns = {"main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
     sheet_maps = {
-        "xl/worksheets/sheet2.xml": {**{f"{get_column_letter(c)}{r}": value for r, values in summary_values.items() for c, value in values.items()}, **{f"B{r}": value for r, value in comp_rows.items()}},
-        "xl/worksheets/sheet4.xml": {f"{get_column_letter(c)}{r}": value for r, values in matrix_values.items() for c, value in values.items()},
-        "xl/worksheets/sheet5.xml": {f"{get_column_letter(c)}{r}": value for r, values in detail_values.items() for c, value in values.items()},
+        "xl/worksheets/sheet2.xml": {
+            **{
+                f"{get_column_letter(c)}{r}": value
+                for r, values in summary_values.items()
+                for c, value in values.items()
+            },
+            **{f"B{r}": value for r, value in comp_rows.items()},
+        },
+        "xl/worksheets/sheet4.xml": {
+            f"{get_column_letter(c)}{r}": value for r, values in matrix_values.items() for c, value in values.items()
+        },
+        "xl/worksheets/sheet5.xml": {
+            f"{get_column_letter(c)}{r}": value for r, values in detail_values.items() for c, value in values.items()
+        },
     }
     temp = path.with_suffix(".cached.xlsx")
     with ZipFile(path, "r") as zin, ZipFile(temp, "w", ZIP_DEFLATED) as zout:
@@ -251,23 +367,8 @@ def patch_formula_caches(path, detail_values, matrix_values, summary_values, com
     temp.replace(path)
 
 
-def make_google_sheets_copy(source, target, static=False):
-    """Round-trip through openpyxl and remove advanced objects Google imports inconsistently."""
-    workbook = load_workbook(source, data_only=static)
-    for sheet in workbook.worksheets:
-        sheet._charts = []
-        sheet._images = []
-        sheet.conditional_formatting._cf_rules.clear()
-        sheet.data_validations.dataValidation = []
-    workbook.calculation.fullCalcOnLoad = not static
-    workbook.calculation.forceFullCalc = not static
-    workbook.calculation.calcMode = "auto"
-    workbook.save(target)
-    return target
-
-
-def make_workbook():
-    REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+def make_workbook(output: Path = OUTPUT):
+    output.parent.mkdir(parents=True, exist_ok=True)
     wb = Workbook()
     readme = wb.active
     readme.title = "Read me"
@@ -278,7 +379,6 @@ def make_workbook():
     notes = wb.create_sheet("Notes & Sources")
     audit = wb.create_sheet("Metric Audit")
 
-    # -------------------- Inputs --------------------
     set_title(
         inputs,
         "Inputs & assumptions",
@@ -294,7 +394,12 @@ def make_workbook():
         (6, "Days in storage year", 365, "Used for the 90-day lifecycle split"),
         (7, "Archive after days", 90, "CloudFormation lifecycle default"),
         (8, "Delete after days", 365, "CloudFormation lifecycle default"),
-        (9, "Reference S3 versioning overhead", 1.10, "Profile-specific values in H8:K8 drive the scenarios; this is a reference value"),
+        (
+            9,
+            "Reference S3 versioning overhead",
+            1.10,
+            "Profile-specific values in H8:K8 drive the scenarios; this is a reference value",
+        ),
         (10, "Current ASG MaxSize", 4, "From deploy/aws/platform.yml"),
         (11, "RDS MaxAllocatedStorage (GB)", 1000, "From deploy/aws/platform.yml"),
         (12, "USD to INR conversion", 86.0, "Editable planning FX rate; USD is the primary report currency"),
@@ -302,8 +407,18 @@ def make_workbook():
         (14, "Baseline RDS allocated storage (GB)", 100, "From deploy/aws/platform.yml"),
         (15, "Secrets Manager API calls / month", 100000, "Shared platform estimate"),
         (16, "ECR storage (GB)", 10, "Three application images plus older tags"),
-        (17, "Baseline CloudWatch log ingestion (GB / month)", 1, "Lambda/platform allowance; app containers are not configured to ship logs in the current template"),
-        (18, "S3 data upload pattern", "Uniform over 12 months", "At 12 months, 90/365 is treated as Standard and the rest as Glacier Instant Retrieval"),
+        (
+            17,
+            "Baseline CloudWatch log ingestion (GB / month)",
+            1,
+            "Lambda/platform allowance; app containers are not configured to ship logs in the current template",
+        ),
+        (
+            18,
+            "S3 data upload pattern",
+            "Uniform over 12 months",
+            "At 12 months, 90/365 is treated as Standard and the rest as Glacier Instant Retrieval",
+        ),
     ]
     for row, label, value, note in general:
         inputs.cell(row, 1, label)
@@ -323,10 +438,25 @@ def make_workbook():
         (24, "Application Load Balancer hourly (USD / hour)", 0.0239, "Mumbai ALB base hourly charge"),
         (25, "ALB LCU (USD / LCU-hour)", 0.008, "LCU charge; model uses processed bytes dimension"),
         (26, "NAT Gateway hourly (USD / hour)", 0.056, "Mumbai; one NAT Gateway from template"),
-        (27, "NAT Gateway data processing (USD / GB)", 0.056, "Mumbai; includes S3 worker traffic because the template has no S3 gateway endpoint"),
-        (28, "RDS PostgreSQL db.t4g.medium Multi-AZ (USD / DB-hour)", 0.1670, "Multi-AZ list price includes the standby charge"),
+        (
+            27,
+            "NAT Gateway data processing (USD / GB)",
+            0.056,
+            "Mumbai; includes S3 worker traffic because the template has no S3 gateway endpoint",
+        ),
+        (
+            28,
+            "RDS PostgreSQL db.t4g.medium Multi-AZ (USD / DB-hour)",
+            0.1670,
+            "Multi-AZ list price includes the standby charge",
+        ),
         (29, "RDS gp3 Multi-AZ storage (USD / GB-month)", 0.2620, "Multi-AZ storage price"),
-        (30, "RDS charged backup storage (USD / GB-month)", 0.0950, "Applied only to estimated backup GB above the free allocation"),
+        (
+            30,
+            "RDS charged backup storage (USD / GB-month)",
+            0.0950,
+            "Applied only to estimated backup GB above the free allocation",
+        ),
         (31, "ElastiCache Redis cache.t4g.small (USD / node-hour)", 0.0410, "Two nodes from template"),
         (32, "Redis nodes", 2, "Replication group count from template"),
         (33, "MSK kafka.t3.small (USD / broker-hour)", 0.0491, "Two brokers from template"),
@@ -337,7 +467,12 @@ def make_workbook():
         (38, "S3 Glacier Instant Retrieval (USD / GB-month)", 0.0050, "Mumbai public offer file"),
         (39, "S3 Tier 1 requests (USD / 1,000 requests)", 0.0050, "PUT/COPY/POST/LIST planning rate"),
         (40, "S3 Glacier Instant Retrieval (USD / GB retrieved)", 0.0300, "Retrieval planning rate"),
-        (41, "Internet data transfer out Tier 1 (USD / GB)", 0.1093, "Mumbai, first 10 TB after the account-level free allowance"),
+        (
+            41,
+            "Internet data transfer out Tier 1 (USD / GB)",
+            0.1093,
+            "Mumbai, first 10 TB after the account-level free allowance",
+        ),
         (42, "SES (USD / 1,000 emails)", 0.1500, "Mumbai outbound email rate"),
         (43, "Secrets Manager (USD / secret-month)", 0.4000, "Four shared platform secrets in template"),
         (44, "Secrets Manager API (USD / 10,000 calls)", 0.0500, "API request rate"),
@@ -345,8 +480,18 @@ def make_workbook():
         (46, "CloudWatch custom log ingestion (USD / GB)", 0.6700, "Mumbai Standard log class"),
         (47, "CloudWatch log storage (USD / GB-month)", 0.0300, "Optional retained log estimate"),
         (48, "Cross-AZ data transfer (USD / GB)", 0.0100, "One-direction planning estimate"),
-        (49, "Lambda + EventBridge monthly allowance (USD)", 0.10, "Daily retention job; usually near zero after free tier"),
-        (50, "Internet egress free allowance (GB / month)", 100, "Account-level allowance across eligible AWS services; set to 0 if already consumed elsewhere"),
+        (
+            49,
+            "Lambda + EventBridge monthly allowance (USD)",
+            0.10,
+            "Daily retention job; usually near zero after free tier",
+        ),
+        (
+            50,
+            "Internet egress free allowance (GB / month)",
+            100,
+            "Account-level allowance across eligible AWS services; set to 0 if already consumed elsewhere",
+        ),
         (51, "Internet egress Tier 1 cumulative cap (GB)", 10240, "First 10 TB"),
         (52, "Internet egress Tier 2 (USD / GB)", 0.0850, "Next 40 TB"),
         (53, "Internet egress Tier 2 cumulative cap (GB)", 51200, "50 TB cumulative"),
@@ -382,19 +527,61 @@ def make_workbook():
     profile_rows = [
         (5, "Organisations per average app instance", 300, 150, 75, "Sizing assumption; validate with load tests"),
         (6, "Peak / average capacity factor", 1.30, 1.50, 2.00, "Used to estimate required ASG MaxSize"),
-        (7, "Media written per organisation / year (GB)", 25, 100, 500, "Originals plus generated thumbnails are approximated here"),
+        (
+            7,
+            "Media written per organisation / year (GB)",
+            25,
+            100,
+            500,
+            "Originals plus generated thumbnails are approximated here",
+        ),
         (8, "S3 billed-byte overhead from versioning", 1.05, 1.10, 1.20, "Applied to annual media written"),
         (9, "Internet egress per organisation / month (GB)", 5, 30, 120, "Gallery downloads and other public egress"),
         (10, "ALB processed bytes per organisation / month (GB)", 0.15, 0.50, 1.50, "ALB LCU processed-bytes driver"),
-        (11, "NAT-processed bytes per organisation / month (GB)", 2.5, 10, 50, "Includes worker S3 reads/writes because no S3 gateway endpoint exists"),
-        (12, "RDS data per organisation / year (GB)", 0.02, 0.05, 0.20, "Participants, events, logs and indexes; media stays in S3"),
-        (13, "Chargeable RDS backup GB above free allocation (% of DB)", 0.00, 0.10, 0.25, "Only backup storage exceeding the free allocation is billed"),
+        (
+            11,
+            "NAT-processed bytes per organisation / month (GB)",
+            2.5,
+            10,
+            50,
+            "Includes worker S3 reads/writes because no S3 gateway endpoint exists",
+        ),
+        (
+            12,
+            "RDS data per organisation / year (GB)",
+            0.02,
+            0.05,
+            0.20,
+            "Participants, events, logs and indexes; media stays in S3",
+        ),
+        (
+            13,
+            "Chargeable RDS backup GB above free allocation (% of DB)",
+            0.00,
+            0.10,
+            0.25,
+            "Only backup storage exceeding the free allocation is billed",
+        ),
         (14, "S3 objects written per organisation / year", 5000, 10000, 20000, "Used only to estimate request charges"),
         (15, "S3 requests per object", 3, 4, 6, "PUT/GET/LIST planning factor"),
         (16, "Monthly % of archived GB retrieved", 0.01, 0.05, 0.12, "Applied to Glacier Instant Retrieval GB"),
         (17, "SES emails per organisation / month", 25, 100, 400, "Invitations, notifications and delivery links"),
-        (18, "Cross-AZ data transfer per organisation / month (GB)", 0.10, 0.50, 2.00, "RDS/Redis/MSK/application traffic planning factor"),
-        (19, "CloudWatch app log ingestion per organisation / month (GB)", 0.00, 0.00, 0.00, "Current compose template does not ship container logs to CloudWatch; edit if central logging is enabled"),
+        (
+            18,
+            "Cross-AZ data transfer per organisation / month (GB)",
+            0.10,
+            0.50,
+            2.00,
+            "RDS/Redis/MSK/application traffic planning factor",
+        ),
+        (
+            19,
+            "CloudWatch app log ingestion per organisation / month (GB)",
+            0.00,
+            0.00,
+            0.00,
+            "Current compose template does not ship container logs to CloudWatch; edit if central logging is enabled",
+        ),
         (20, "Minimum app instances", 1, 1, 1, "Current template Desired/Min is 1"),
     ]
     for row, label, low, base, high, note in profile_rows:
@@ -411,19 +598,52 @@ def make_workbook():
     # Number formats for inputs.
     for row in range(4, 67):
         if row in {9}:
-            inputs.cell(row, 2).number_format = '0.00x'
+            inputs.cell(row, 2).number_format = "0.00x"
         elif row in {12}:
-            inputs.cell(row, 2).number_format = '0.00'
+            inputs.cell(row, 2).number_format = "0.00"
         elif row in {63, 64}:
             fmt_percent(inputs.cell(row, 2))
-        elif row in {21, 22, 24, 25, 26, 27, 28, 29, 30, 31, 33, 35, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 52, 54, 56, 58, 60, 61, 66}:
+        elif row in {
+            21,
+            22,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            33,
+            35,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            43,
+            44,
+            45,
+            46,
+            47,
+            48,
+            49,
+            52,
+            54,
+            56,
+            58,
+            60,
+            61,
+            66,
+        }:
             fmt_currency(inputs.cell(row, 2))
         elif row not in {4, 18}:
             fmt_number(inputs.cell(row, 2))
     for row in range(5, 21):
         for col in range(9, 12):
             if row in {6, 8, 13, 16}:
-                inputs.cell(row, col).number_format = '0.0%'
+                inputs.cell(row, col).number_format = "0.0%"
             elif row in {5, 14, 15, 20}:
                 fmt_int(inputs.cell(row, col))
             else:
@@ -440,7 +660,6 @@ def make_workbook():
         inputs.column_dimensions[col].width = 15
     inputs.column_dimensions["L"].width = 47
 
-    # -------------------- Detailed Cost --------------------
     set_title(
         detail,
         "Detailed monthly cost model",
@@ -448,7 +667,39 @@ def make_workbook():
         33,
     )
     detail_headers = [
-        "Profile", "Organisations", "Avg app instances", "Required ASG MaxSize", "EC2 app + CPU credits", "App EBS", "ALB hourly", "ALB LCU", "NAT + public IPv4 hourly", "NAT data", "RDS compute", "RDS storage", "RDS charged backup", "Redis", "MSK brokers", "MSK storage", "S3 Standard tiered", "S3 GIR", "S3 requests", "GIR retrieval", "Internet egress tiered", "SES", "Secrets", "ECR", "CloudWatch", "Cross-AZ", "Lambda/EventBridge", "Auto Scaling fee", "Total monthly", "Annual run-rate", "S3 share", "App scale share", "Notes",
+        "Profile",
+        "Organisations",
+        "Avg app instances",
+        "Required ASG MaxSize",
+        "EC2 app + CPU credits",
+        "App EBS",
+        "ALB hourly",
+        "ALB LCU",
+        "NAT + public IPv4 hourly",
+        "NAT data",
+        "RDS compute",
+        "RDS storage",
+        "RDS charged backup",
+        "Redis",
+        "MSK brokers",
+        "MSK storage",
+        "S3 Standard tiered",
+        "S3 GIR",
+        "S3 requests",
+        "GIR retrieval",
+        "Internet egress tiered",
+        "SES",
+        "Secrets",
+        "ECR",
+        "CloudWatch",
+        "Cross-AZ",
+        "Lambda/EventBridge",
+        "Auto Scaling fee",
+        "Total monthly",
+        "Annual run-rate",
+        "S3 share",
+        "App scale share",
+        "Notes",
     ]
     for col, value in enumerate(detail_headers, start=1):
         detail.cell(3, col, value)
@@ -496,7 +747,11 @@ def make_workbook():
             detail.cell(row, 30, f"=AC{row}*'Inputs'!$B$13")
             detail.cell(row, 31, f"=SUM(Q{row}:U{row})/AC{row}")
             detail.cell(row, 32, f"=SUM(E{row}:F{row})/AC{row}")
-            detail.cell(row, 33, f"=IF(D{row}>'Inputs'!$B$10,\"ASG MaxSize > current 4; \",\"\")&IF(MAX('Inputs'!$B$14,B{row}*'Inputs'!${p}$12)>'Inputs'!$B$11,\"RDS storage > current 1,000 GB; \",\"\")&IF(B{row}>=10000,\"Validate RDS/Redis/MSK capacity and ML throughput\",\" \")")
+            detail.cell(
+                row,
+                33,
+                f'=IF(D{row}>\'Inputs\'!$B$10,"ASG MaxSize > current 4; ","")&IF(MAX(\'Inputs\'!$B$14,B{row}*\'Inputs\'!${p}$12)>\'Inputs\'!$B$11,"RDS storage > current 1,000 GB; ","")&IF(B{row}>=10000,"Validate RDS/Redis/MSK capacity and ML throughput"," ")',
+            )
             detail_rows.append(row)
             row += 1
     apply_table_borders(detail, 3, row - 1, 1, 33)
@@ -515,10 +770,14 @@ def make_workbook():
     widths[32] = 52
     for idx, width in enumerate(widths, start=1):
         detail.column_dimensions[get_column_letter(idx)].width = width
-    detail.conditional_formatting.add(f"AG4:AG{row - 1}", FormulaRule(formula=["LEN(AG4)>1"], fill=PatternFill("solid", fgColor=AMBER)))
-    detail.conditional_formatting.add(f"D4:D{row - 1}", CellIsRule(operator="greaterThan", formula=["'Inputs'!$B$10"], fill=PatternFill("solid", fgColor=RED)))
+    detail.conditional_formatting.add(
+        f"AG4:AG{row - 1}", FormulaRule(formula=["LEN(AG4)>1"], fill=PatternFill("solid", fgColor=AMBER))
+    )
+    detail.conditional_formatting.add(
+        f"D4:D{row - 1}",
+        CellIsRule(operator="greaterThan", formula=["'Inputs'!$B$10"], fill=PatternFill("solid", fgColor=RED)),
+    )
 
-    # -------------------- Scenario Matrix --------------------
     set_title(
         matrix,
         "Scenario matrix",
@@ -526,7 +785,21 @@ def make_workbook():
         15,
     )
     matrix_headers = [
-        "Profile", "Organisations", "Avg app instances", "Required ASG MaxSize", "Extra MaxSize over current", "Annual media written (GB)", "S3 Standard GB at 12m", "S3 GIR GB at 12m", "RDS allocated GB", "API / ALB GB per month", "S3 egress GB per month", "Monthly total", "Annual run-rate", "Annual / organisation", "Warnings",
+        "Profile",
+        "Organisations",
+        "Avg app instances",
+        "Required ASG MaxSize",
+        "Extra MaxSize over current",
+        "Annual media written (GB)",
+        "S3 Standard GB at 12m",
+        "S3 GIR GB at 12m",
+        "RDS allocated GB",
+        "API / ALB GB per month",
+        "S3 egress GB per month",
+        "Monthly total",
+        "Annual run-rate",
+        "Annual / organisation",
+        "Warnings",
     ]
     for col, value in enumerate(matrix_headers, start=1):
         matrix.cell(3, col, value)
@@ -553,7 +826,11 @@ def make_workbook():
             matrix.cell(r, 12, f"='Detailed Cost'!AC{drow}")
             matrix.cell(r, 13, f"=L{r}*'Inputs'!$B$13")
             matrix.cell(r, 14, f"=M{r}/B{r}")
-            matrix.cell(r, 15, f"=IF(E{r}>0,\"ASG MaxSize too low; \",\"\")&IF(I{r}>'Inputs'!$B$11,\"RDS MaxAllocatedStorage too low; \",\"\")&IF(B{r}>=10000,\"Validate managed-service sizing\",\" \")")
+            matrix.cell(
+                r,
+                15,
+                f'=IF(E{r}>0,"ASG MaxSize too low; ","")&IF(I{r}>\'Inputs\'!$B$11,"RDS MaxAllocatedStorage too low; ","")&IF(B{r}>=10000,"Validate managed-service sizing"," ")',
+            )
             matrix_rows.append(r)
     apply_table_borders(matrix, 3, matrix_rows[-1], 1, 15)
     for r in matrix_rows:
@@ -567,10 +844,14 @@ def make_workbook():
     matrix.auto_filter.ref = f"A3:O{matrix_rows[-1]}"
     for idx, width in enumerate([11, 13, 15, 17, 20, 20, 18, 18, 16, 18, 18, 16, 16, 18, 43], start=1):
         matrix.column_dimensions[get_column_letter(idx)].width = width
-    matrix.conditional_formatting.add(f"O4:O{matrix_rows[-1]}", FormulaRule(formula=["LEN(O4)>1"], fill=PatternFill("solid", fgColor=AMBER)))
-    matrix.conditional_formatting.add(f"E4:E{matrix_rows[-1]}", CellIsRule(operator="greaterThan", formula=["0"], fill=PatternFill("solid", fgColor=RED)))
+    matrix.conditional_formatting.add(
+        f"O4:O{matrix_rows[-1]}", FormulaRule(formula=["LEN(O4)>1"], fill=PatternFill("solid", fgColor=AMBER))
+    )
+    matrix.conditional_formatting.add(
+        f"E4:E{matrix_rows[-1]}",
+        CellIsRule(operator="greaterThan", formula=["0"], fill=PatternFill("solid", fgColor=RED)),
+    )
 
-    # -------------------- Executive Summary --------------------
     set_title(
         summary,
         "AWS Auto Scaling expense report",
@@ -581,7 +862,20 @@ def make_workbook():
     style_subheader(summary["A4"])
     summary.merge_cells("A4:N4")
     sum_headers = [
-        "Organisations", "Low monthly USD", "Base monthly USD", "High monthly USD", "Low annual USD", "Base annual USD", "High annual USD", "Base USD / org / month", "Base avg app instances", "Base required MaxSize", "Base extra app capacity / month", "Warnings", "Base monthly INR", "Base annual INR",
+        "Organisations",
+        "Low monthly USD",
+        "Base monthly USD",
+        "High monthly USD",
+        "Low annual USD",
+        "Base annual USD",
+        "High annual USD",
+        "Base USD / org / month",
+        "Base avg app instances",
+        "Base required MaxSize",
+        "Base extra app capacity / month",
+        "Warnings",
+        "Base monthly INR",
+        "Base annual INR",
     ]
     for col, value in enumerate(sum_headers, start=1):
         summary.cell(5, col, value)
@@ -589,9 +883,15 @@ def make_workbook():
     sum_rows = []
     for i, orgs in enumerate(org_counts, start=6):
         summary.cell(i, 1, orgs)
-        summary.cell(i, 2, f'=SUMIFS(\'Detailed Cost\'!$AC:$AC,\'Detailed Cost\'!$A:$A,"Low",\'Detailed Cost\'!$B:$B,$A{i})')
-        summary.cell(i, 3, f'=SUMIFS(\'Detailed Cost\'!$AC:$AC,\'Detailed Cost\'!$A:$A,"Base",\'Detailed Cost\'!$B:$B,$A{i})')
-        summary.cell(i, 4, f'=SUMIFS(\'Detailed Cost\'!$AC:$AC,\'Detailed Cost\'!$A:$A,"High",\'Detailed Cost\'!$B:$B,$A{i})')
+        summary.cell(
+            i, 2, f"=SUMIFS('Detailed Cost'!$AC:$AC,'Detailed Cost'!$A:$A,\"Low\",'Detailed Cost'!$B:$B,$A{i})"
+        )
+        summary.cell(
+            i, 3, f"=SUMIFS('Detailed Cost'!$AC:$AC,'Detailed Cost'!$A:$A,\"Base\",'Detailed Cost'!$B:$B,$A{i})"
+        )
+        summary.cell(
+            i, 4, f"=SUMIFS('Detailed Cost'!$AC:$AC,'Detailed Cost'!$A:$A,\"High\",'Detailed Cost'!$B:$B,$A{i})"
+        )
         summary.cell(i, 5, f"=B{i}*'Inputs'!$B$13")
         summary.cell(i, 6, f"=C{i}*'Inputs'!$B$13")
         summary.cell(i, 7, f"=D{i}*'Inputs'!$B$13")
@@ -599,8 +899,16 @@ def make_workbook():
         base_detail_row = detail_lookup[("Base", orgs)]
         summary.cell(i, 9, f"='Detailed Cost'!C{base_detail_row}")
         summary.cell(i, 10, f"='Detailed Cost'!D{base_detail_row}")
-        summary.cell(i, 11, f"=MAX(0,I{i}-1)*('Inputs'!$B$5*('Inputs'!$B$21+MAX(0,'Inputs'!$B$63-'Inputs'!$B$64)*'Inputs'!$B$65*'Inputs'!$B$66)+'Inputs'!$B$23*'Inputs'!$B$22)")
-        summary.cell(i, 12, f"=IF(J{i}>'Inputs'!$B$10,\"Increase ASG MaxSize; \",\"\")&IF('Scenario Matrix'!I{9 + org_counts.index(orgs)}>'Inputs'!$B$11,\"RDS storage limit; \",\"\")&IF(A{i}>=10000,\"Validate all managed-service and ML limits\",\" \")")
+        summary.cell(
+            i,
+            11,
+            f"=MAX(0,I{i}-1)*('Inputs'!$B$5*('Inputs'!$B$21+MAX(0,'Inputs'!$B$63-'Inputs'!$B$64)*'Inputs'!$B$65*'Inputs'!$B$66)+'Inputs'!$B$23*'Inputs'!$B$22)",
+        )
+        summary.cell(
+            i,
+            12,
+            f'=IF(J{i}>\'Inputs\'!$B$10,"Increase ASG MaxSize; ","")&IF(\'Scenario Matrix\'!I{9 + org_counts.index(orgs)}>\'Inputs\'!$B$11,"RDS storage limit; ","")&IF(A{i}>=10000,"Validate all managed-service and ML limits"," ")',
+        )
         summary.cell(i, 13, f"=C{i}*'Inputs'!$B$12")
         summary.cell(i, 14, f"=F{i}*'Inputs'!$B$12")
         sum_rows.append(i)
@@ -695,7 +1003,6 @@ def make_workbook():
     for idx, width in enumerate([13, 16, 16, 16, 16, 16, 16, 19, 18, 18, 23, 42, 16, 16], start=1):
         summary.column_dimensions[get_column_letter(idx)].width = width
 
-    # -------------------- Read me --------------------
     set_title(
         readme,
         "FDX AWS Auto Scaling cost report",
@@ -705,7 +1012,9 @@ def make_workbook():
     readme["A4"] = "What this workbook answers"
     style_subheader(readme["A4"])
     readme.merge_cells("A4:F4")
-    readme["A5"] = "It estimates the monthly and annual AWS run-rate for 10, 50, 100, 1,000 and 10,000 organisations under Low, Base and High workload profiles, including a one-year S3 retention pattern and the EC2 Auto Scaling capacity needed to support the assumed load."
+    readme["A5"] = (
+        "It estimates the monthly and annual AWS run-rate for 10, 50, 100, 1,000 and 10,000 organisations under Low, Base and High workload profiles, including a one-year S3 retention pattern and the EC2 Auto Scaling capacity needed to support the assumed load."
+    )
     readme.merge_cells("A5:F5")
     readme["A5"].alignment = Alignment(wrap_text=True, vertical="top")
     readme.row_dimensions[5].height = 42
@@ -756,7 +1065,6 @@ def make_workbook():
         readme.column_dimensions[col].width = width
     readme.freeze_panes = "A4"
 
-    # -------------------- Notes & Sources --------------------
     set_title(
         notes,
         "Notes, architecture mapping and AWS sources",
@@ -771,15 +1079,69 @@ def make_workbook():
         notes.cell(5, col, value)
         style_header(notes.cell(5, col))
     arch_rows = [
-        ("AutoScalingGroup + t3.large", "EC2 app compute, T3 surplus CPU credits and 100 GB gp3 EBS per host", "deploy/aws/platform.yml", "Average instances × 730 hours", "Target CPU 60% exceeds T3's 30% baseline, so sustained load can incur surplus CPU credit charges"),
-        ("CpuScalingPolicy", "Auto Scaling control plane fee = $0; standard metrics plus optional log allowance", "deploy/aws/platform.yml", "No direct fee", "Organisations-per-instance is a planning assumption and must be load-tested"),
-        ("Application Load Balancer", "ALB hourly + LCU processed bytes", "deploy/aws/platform.yml", "Always-on hourly plus LCU estimate", "LCU can instead be driven by connections/rules"),
-        ("RDS PostgreSQL Multi-AZ", "db.t4g.medium compute + Multi-AZ gp3 + backup", "deploy/aws/platform.yml", "Provisioned baseline plus data-driven storage", "Instance class and I/O are not autoscaled here"),
-        ("ElastiCache Redis", "Two cache.t4g.small nodes", "deploy/aws/platform.yml", "Always-on nodes", "Memory/throughput may require a larger node or cluster"),
-        ("MSK Kafka", "Two kafka.t3.small brokers + 100 GB GP2/broker", "deploy/aws/platform.yml", "Always-on brokers and storage", "Kafka.t3.small is a likely bottleneck at high throughput"),
-        ("S3 MediaBucket", "Standard + Glacier Instant Retrieval + requests/retrieval/egress", "deploy/aws/platform.yml", "90-day archive and 365-day delete", "Versioning, retrieval rate and egress dominate high-volume cases"),
-        ("NAT Gateway", "Hourly + processed GB + public IPv4", "deploy/aws/platform.yml", "One gateway; worker S3 traffic included", "S3 Gateway Endpoint can avoid most S3 NAT data-processing charges"),
-        ("SES, Secrets, ECR, Lambda", "Managed-service usage estimates", "deploy/aws/platform.yml", "Small fixed/variable line items", "Email volume, API calls and image retention are editable"),
+        (
+            "AutoScalingGroup + t3.large",
+            "EC2 app compute, T3 surplus CPU credits and 100 GB gp3 EBS per host",
+            "deploy/aws/platform.yml",
+            "Average instances × 730 hours",
+            "Target CPU 60% exceeds T3's 30% baseline, so sustained load can incur surplus CPU credit charges",
+        ),
+        (
+            "CpuScalingPolicy",
+            "Auto Scaling control plane fee = $0; standard metrics plus optional log allowance",
+            "deploy/aws/platform.yml",
+            "No direct fee",
+            "Organisations-per-instance is a planning assumption and must be load-tested",
+        ),
+        (
+            "Application Load Balancer",
+            "ALB hourly + LCU processed bytes",
+            "deploy/aws/platform.yml",
+            "Always-on hourly plus LCU estimate",
+            "LCU can instead be driven by connections/rules",
+        ),
+        (
+            "RDS PostgreSQL Multi-AZ",
+            "db.t4g.medium compute + Multi-AZ gp3 + backup",
+            "deploy/aws/platform.yml",
+            "Provisioned baseline plus data-driven storage",
+            "Instance class and I/O are not autoscaled here",
+        ),
+        (
+            "ElastiCache Redis",
+            "Two cache.t4g.small nodes",
+            "deploy/aws/platform.yml",
+            "Always-on nodes",
+            "Memory/throughput may require a larger node or cluster",
+        ),
+        (
+            "MSK Kafka",
+            "Two kafka.t3.small brokers + 100 GB GP2/broker",
+            "deploy/aws/platform.yml",
+            "Always-on brokers and storage",
+            "Kafka.t3.small is a likely bottleneck at high throughput",
+        ),
+        (
+            "S3 MediaBucket",
+            "Standard + Glacier Instant Retrieval + requests/retrieval/egress",
+            "deploy/aws/platform.yml",
+            "90-day archive and 365-day delete",
+            "Versioning, retrieval rate and egress dominate high-volume cases",
+        ),
+        (
+            "NAT Gateway",
+            "Hourly + processed GB + public IPv4",
+            "deploy/aws/platform.yml",
+            "One gateway; worker S3 traffic included",
+            "S3 Gateway Endpoint can avoid most S3 NAT data-processing charges",
+        ),
+        (
+            "SES, Secrets, ECR, Lambda",
+            "Managed-service usage estimates",
+            "deploy/aws/platform.yml",
+            "Small fixed/variable line items",
+            "Email volume, API calls and image retention are editable",
+        ),
     ]
     for r, values in enumerate(arch_rows, start=6):
         for c, value in enumerate(values, start=1):
@@ -797,20 +1159,92 @@ def make_workbook():
         notes.cell(source_start + 1, col, value)
         style_header(notes.cell(source_start + 1, col))
     sources = [
-        ("EC2 / Auto Scaling", "https://aws.amazon.com/ec2/pricing/on-demand/", "EC2 t3.large, EBS and T3 surplus CPU credits", "$0.0896/hr EC2; $0.0912/GB-month gp3; $0.05/vCPU-hour surplus", "2026-08-21"),
-        ("EC2 Auto Scaling pricing", "https://aws.amazon.com/ec2/autoscaling/pricing/", "Confirms no additional Auto Scaling fee", "$0 direct fee", "2026-08-21"),
-        ("RDS PostgreSQL", "https://aws.amazon.com/rds/postgresql/pricing/", "Multi-AZ compute/storage pricing concepts", "$0.167/DB-hour; $0.262/GB-month", "2026-08-21"),
-        ("ElastiCache", "https://aws.amazon.com/elasticache/pricing/", "Redis node pricing concepts", "$0.041/node-hour", "2026-08-21"),
-        ("MSK", "https://aws.amazon.com/msk/pricing/", "Kafka broker and storage pricing concepts", "$0.0491/broker-hour; $0.114/GB-month", "2026-08-21"),
-        ("S3", "https://aws.amazon.com/s3/pricing/", "Tiered Standard storage, requests, GIR storage and retrieval", "$0.025/$0.024/$0.023 Standard tiers; $0.005 GIR", "2026-08-21"),
-        ("S3 Glacier storage classes", "https://docs.aws.amazon.com/AmazonS3/latest/userguide/glacier-storage-classes.html", "Glacier Instant Retrieval and minimum-duration context", "90-day archive assumption", "2026-08-21"),
-        ("ALB", "https://aws.amazon.com/elasticloadbalancing/pricing/", "Mumbai ALB hourly and LCU model", "$0.0239/hr; $0.008/LCU-hour", "2026-08-21"),
-        ("NAT Gateway", "https://aws.amazon.com/vpc/pricing/", "Mumbai NAT hourly and processed-byte model", "$0.056/hr; $0.056/GB", "2026-08-21"),
-        ("Internet data transfer", "https://aws.amazon.com/ec2/pricing/on-demand/#Data_Transfer", "Mumbai tiered internet egress", "$0.1093/$0.085/$0.082/$0.080 per GB", "2026-08-21"),
+        (
+            "EC2 / Auto Scaling",
+            "https://aws.amazon.com/ec2/pricing/on-demand/",
+            "EC2 t3.large, EBS and T3 surplus CPU credits",
+            "$0.0896/hr EC2; $0.0912/GB-month gp3; $0.05/vCPU-hour surplus",
+            "2026-08-21",
+        ),
+        (
+            "EC2 Auto Scaling pricing",
+            "https://aws.amazon.com/ec2/autoscaling/pricing/",
+            "Confirms no additional Auto Scaling fee",
+            "$0 direct fee",
+            "2026-08-21",
+        ),
+        (
+            "RDS PostgreSQL",
+            "https://aws.amazon.com/rds/postgresql/pricing/",
+            "Multi-AZ compute/storage pricing concepts",
+            "$0.167/DB-hour; $0.262/GB-month",
+            "2026-08-21",
+        ),
+        (
+            "ElastiCache",
+            "https://aws.amazon.com/elasticache/pricing/",
+            "Redis node pricing concepts",
+            "$0.041/node-hour",
+            "2026-08-21",
+        ),
+        (
+            "MSK",
+            "https://aws.amazon.com/msk/pricing/",
+            "Kafka broker and storage pricing concepts",
+            "$0.0491/broker-hour; $0.114/GB-month",
+            "2026-08-21",
+        ),
+        (
+            "S3",
+            "https://aws.amazon.com/s3/pricing/",
+            "Tiered Standard storage, requests, GIR storage and retrieval",
+            "$0.025/$0.024/$0.023 Standard tiers; $0.005 GIR",
+            "2026-08-21",
+        ),
+        (
+            "S3 Glacier storage classes",
+            "https://docs.aws.amazon.com/AmazonS3/latest/userguide/glacier-storage-classes.html",
+            "Glacier Instant Retrieval and minimum-duration context",
+            "90-day archive assumption",
+            "2026-08-21",
+        ),
+        (
+            "ALB",
+            "https://aws.amazon.com/elasticloadbalancing/pricing/",
+            "Mumbai ALB hourly and LCU model",
+            "$0.0239/hr; $0.008/LCU-hour",
+            "2026-08-21",
+        ),
+        (
+            "NAT Gateway",
+            "https://aws.amazon.com/vpc/pricing/",
+            "Mumbai NAT hourly and processed-byte model",
+            "$0.056/hr; $0.056/GB",
+            "2026-08-21",
+        ),
+        (
+            "Internet data transfer",
+            "https://aws.amazon.com/ec2/pricing/on-demand/#Data_Transfer",
+            "Mumbai tiered internet egress",
+            "$0.1093/$0.085/$0.082/$0.080 per GB",
+            "2026-08-21",
+        ),
         ("SES", "https://aws.amazon.com/ses/pricing/", "Mumbai outbound email", "$0.15/1,000 messages", "2026-08-21"),
-        ("Secrets Manager", "https://aws.amazon.com/secrets-manager/pricing/", "Secret storage and API calls", "$0.40/secret-month; $0.05/10k calls", "2026-08-21"),
+        (
+            "Secrets Manager",
+            "https://aws.amazon.com/secrets-manager/pricing/",
+            "Secret storage and API calls",
+            "$0.40/secret-month; $0.05/10k calls",
+            "2026-08-21",
+        ),
         ("ECR", "https://aws.amazon.com/ecr/pricing/", "Private image storage", "$0.10/GB-month", "2026-08-21"),
-        ("CloudWatch", "https://aws.amazon.com/cloudwatch/pricing/", "Optional custom log ingestion and retention estimate", "$0.67/GB ingest; $0.03/GB-month storage", "2026-08-21"),
+        (
+            "CloudWatch",
+            "https://aws.amazon.com/cloudwatch/pricing/",
+            "Optional custom log ingestion and retention estimate",
+            "$0.67/GB ingest; $0.03/GB-month storage",
+            "2026-08-21",
+        ),
     ]
     for r, values in enumerate(sources, start=source_start + 2):
         for c, value in enumerate(values, start=1):
@@ -826,15 +1260,51 @@ def make_workbook():
     style_subheader(notes.cell(offer_start, 1))
     notes.merge_cells(start_row=offer_start, start_column=1, end_row=offer_start, end_column=5)
     offer_files = [
-        ("AmazonEC2 ap-south-1", "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/ap-south-1/index.json", "EC2, EBS"),
-        ("AmazonRDS ap-south-1", "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonRDS/current/ap-south-1/index.json", "RDS"),
-        ("AmazonElastiCache ap-south-1", "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonElastiCache/current/ap-south-1/index.json", "Redis"),
-        ("AmazonMSK ap-south-1", "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonMSK/current/ap-south-1/index.json", "Kafka"),
-        ("AmazonS3 ap-south-1", "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonS3/current/ap-south-1/index.json", "S3"),
-        ("AWSELB ap-south-1", "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSELB/current/ap-south-1/index.json", "ALB"),
-        ("AWSDataTransfer ap-south-1", "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSDataTransfer/current/ap-south-1/index.json", "Internet egress"),
-        ("AmazonSES ap-south-1", "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonSES/current/ap-south-1/index.json", "SES"),
-        ("AmazonCloudWatch ap-south-1", "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudWatch/current/ap-south-1/index.json", "CloudWatch"),
+        (
+            "AmazonEC2 ap-south-1",
+            "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/ap-south-1/index.json",
+            "EC2, EBS",
+        ),
+        (
+            "AmazonRDS ap-south-1",
+            "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonRDS/current/ap-south-1/index.json",
+            "RDS",
+        ),
+        (
+            "AmazonElastiCache ap-south-1",
+            "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonElastiCache/current/ap-south-1/index.json",
+            "Redis",
+        ),
+        (
+            "AmazonMSK ap-south-1",
+            "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonMSK/current/ap-south-1/index.json",
+            "Kafka",
+        ),
+        (
+            "AmazonS3 ap-south-1",
+            "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonS3/current/ap-south-1/index.json",
+            "S3",
+        ),
+        (
+            "AWSELB ap-south-1",
+            "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSELB/current/ap-south-1/index.json",
+            "ALB",
+        ),
+        (
+            "AWSDataTransfer ap-south-1",
+            "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSDataTransfer/current/ap-south-1/index.json",
+            "Internet egress",
+        ),
+        (
+            "AmazonSES ap-south-1",
+            "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonSES/current/ap-south-1/index.json",
+            "SES",
+        ),
+        (
+            "AmazonCloudWatch ap-south-1",
+            "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudWatch/current/ap-south-1/index.json",
+            "CloudWatch",
+        ),
     ]
     for r, (service, url, use) in enumerate(offer_files, start=offer_start + 1):
         notes.cell(r, 1, service)
@@ -861,7 +1331,6 @@ def make_workbook():
         notes.column_dimensions[col].width = width
     notes.freeze_panes = "A5"
 
-    # -------------------- Metric Audit --------------------
     set_title(
         audit,
         "Metric verification audit",
@@ -876,22 +1345,142 @@ def make_workbook():
         audit.cell(5, col, value)
         style_header(audit.cell(5, col))
     audit_rows = [
-        ("EC2 Auto Scaling control-plane fee", 0, "USD/month", "VERIFIED", "AWS EC2 Auto Scaling pricing", "No change", "Underlying EC2/EBS/CloudWatch resources are billed"),
-        ("EC2 t3.large", 0.0896, "USD/instance-hour", "VERIFIED", "AmazonEC2 offer file", "No change", "Linux On-Demand, Mumbai"),
-        ("T3 Unlimited surplus CPU", 0.05, "USD/vCPU-hour", "VERIFIED", "EC2 On-Demand pricing", "Added", "60% ASG target exceeds t3.large 30% baseline"),
+        (
+            "EC2 Auto Scaling control-plane fee",
+            0,
+            "USD/month",
+            "VERIFIED",
+            "AWS EC2 Auto Scaling pricing",
+            "No change",
+            "Underlying EC2/EBS/CloudWatch resources are billed",
+        ),
+        (
+            "EC2 t3.large",
+            0.0896,
+            "USD/instance-hour",
+            "VERIFIED",
+            "AmazonEC2 offer file",
+            "No change",
+            "Linux On-Demand, Mumbai",
+        ),
+        (
+            "T3 Unlimited surplus CPU",
+            0.05,
+            "USD/vCPU-hour",
+            "VERIFIED",
+            "EC2 On-Demand pricing",
+            "Added",
+            "60% ASG target exceeds t3.large 30% baseline",
+        ),
         ("EC2 gp3 EBS", 0.0912, "USD/GB-month", "VERIFIED", "AmazonEC2 offer file", "No change", "100 GB per app host"),
-        ("Application Load Balancer", 0.0239, "USD/hour", "CORRECTED", "AWSELB offer file", "$0.0225 → $0.0239", "LCU remains $0.008/LCU-hour"),
-        ("NAT Gateway", 0.056, "USD/hour and USD/GB", "CORRECTED", "AmazonEC2 offer file", "$0.045 → $0.056", "Current template has no S3 gateway endpoint"),
-        ("RDS db.t4g.medium Multi-AZ", 0.167, "USD/DB-hour", "VERIFIED", "AmazonRDS offer file", "No change", "T4g surplus CPU credits not estimated"),
-        ("RDS Multi-AZ gp3", 0.262, "USD/GB-month", "VERIFIED", "AmazonRDS offer file", "No change", "Charged backup uses $0.095/GB-month above free allocation"),
-        ("ElastiCache cache.t4g.small", 0.041, "USD/node-hour", "VERIFIED", "AmazonElastiCache offer file", "No change", "Two nodes"),
-        ("MSK kafka.t3.small", 0.0491, "USD/broker-hour", "VERIFIED", "AmazonMSK offer file", "No change", "Two brokers; GP2 storage $0.114/GB-month"),
-        ("S3 Standard", "0.025 / 0.024 / 0.023", "USD/GB-month", "CORRECTED", "AmazonS3 offer file", "Flat rate → tiered", "50 TB and 500 TB tier boundaries"),
-        ("S3 Glacier Instant Retrieval", 0.005, "USD/GB-month", "VERIFIED", "AmazonS3 offer file", "No change", "Retrieval is $0.03/GB"),
-        ("Internet data transfer out", "0.1093 / 0.085 / 0.082 / 0.080", "USD/GB", "CORRECTED", "AWSDataTransfer offer file", "Flat $0.09 → regional tiers", "Editable 100 GB monthly account allowance included"),
-        ("SES outbound messages", 0.15, "USD/1,000", "CORRECTED", "AmazonSES offer file", "$0.10 → $0.15", "Email data attachment charges not estimated"),
-        ("CloudWatch custom logs", 0.67, "USD/GB ingested", "CORRECTED", "AmazonCloudWatch offer file", "$0.50 → $0.67", "Current app containers do not ship logs; 1 GB baseline allowance"),
-        ("Public IPv4", 0.005, "USD/address-hour", "ADDED", "AmazonVPC pricing", "Added 3 addresses", "One NAT EIP plus two ALB addresses"),
+        (
+            "Application Load Balancer",
+            0.0239,
+            "USD/hour",
+            "CORRECTED",
+            "AWSELB offer file",
+            "$0.0225 → $0.0239",
+            "LCU remains $0.008/LCU-hour",
+        ),
+        (
+            "NAT Gateway",
+            0.056,
+            "USD/hour and USD/GB",
+            "CORRECTED",
+            "AmazonEC2 offer file",
+            "$0.045 → $0.056",
+            "Current template has no S3 gateway endpoint",
+        ),
+        (
+            "RDS db.t4g.medium Multi-AZ",
+            0.167,
+            "USD/DB-hour",
+            "VERIFIED",
+            "AmazonRDS offer file",
+            "No change",
+            "T4g surplus CPU credits not estimated",
+        ),
+        (
+            "RDS Multi-AZ gp3",
+            0.262,
+            "USD/GB-month",
+            "VERIFIED",
+            "AmazonRDS offer file",
+            "No change",
+            "Charged backup uses $0.095/GB-month above free allocation",
+        ),
+        (
+            "ElastiCache cache.t4g.small",
+            0.041,
+            "USD/node-hour",
+            "VERIFIED",
+            "AmazonElastiCache offer file",
+            "No change",
+            "Two nodes",
+        ),
+        (
+            "MSK kafka.t3.small",
+            0.0491,
+            "USD/broker-hour",
+            "VERIFIED",
+            "AmazonMSK offer file",
+            "No change",
+            "Two brokers; GP2 storage $0.114/GB-month",
+        ),
+        (
+            "S3 Standard",
+            "0.025 / 0.024 / 0.023",
+            "USD/GB-month",
+            "CORRECTED",
+            "AmazonS3 offer file",
+            "Flat rate → tiered",
+            "50 TB and 500 TB tier boundaries",
+        ),
+        (
+            "S3 Glacier Instant Retrieval",
+            0.005,
+            "USD/GB-month",
+            "VERIFIED",
+            "AmazonS3 offer file",
+            "No change",
+            "Retrieval is $0.03/GB",
+        ),
+        (
+            "Internet data transfer out",
+            "0.1093 / 0.085 / 0.082 / 0.080",
+            "USD/GB",
+            "CORRECTED",
+            "AWSDataTransfer offer file",
+            "Flat $0.09 → regional tiers",
+            "Editable 100 GB monthly account allowance included",
+        ),
+        (
+            "SES outbound messages",
+            0.15,
+            "USD/1,000",
+            "CORRECTED",
+            "AmazonSES offer file",
+            "$0.10 → $0.15",
+            "Email data attachment charges not estimated",
+        ),
+        (
+            "CloudWatch custom logs",
+            0.67,
+            "USD/GB ingested",
+            "CORRECTED",
+            "AmazonCloudWatch offer file",
+            "$0.50 → $0.67",
+            "Current app containers do not ship logs; 1 GB baseline allowance",
+        ),
+        (
+            "Public IPv4",
+            0.005,
+            "USD/address-hour",
+            "ADDED",
+            "AmazonVPC pricing",
+            "Added 3 addresses",
+            "One NAT EIP plus two ALB addresses",
+        ),
     ]
     for r, values in enumerate(audit_rows, start=6):
         for c, value in enumerate(values, start=1):
@@ -910,12 +1499,48 @@ def make_workbook():
         audit.cell(check_start + 1, col, value)
         style_header(audit.cell(check_start + 1, col))
     checks = [
-        ("Component sum equals monthly total", "PASS", "All 15 scenarios", "Independent Python recomputation", "Assumption accuracy is separate"),
-        ("Annual run-rate equals monthly × 12", "PASS", "All 15 scenarios", "Independent Python recomputation", "Not a first-year ramp"),
-        ("S3 Standard + GIR GB equals retained media × overhead", "PASS", "All 15 scenarios", "Formula identity check", "Uniform upload assumption"),
-        ("S3 and internet egress tiers", "PASS", "All tier boundaries", "AWS offer ranges encoded explicitly", "Rates can change"),
-        ("ASG required MaxSize equals ceil(avg × peak factor)", "PASS", "All 15 scenarios", "Formula identity check", "Avg organisations/instance is not benchmarked"),
-        ("Workbook package integrity", "PASS", "All three XLSX files", "ZIP test + openpyxl reload", "Google service availability cannot be tested locally"),
+        (
+            "Component sum equals monthly total",
+            "PASS",
+            "All 15 scenarios",
+            "Independent Python recomputation",
+            "Assumption accuracy is separate",
+        ),
+        (
+            "Annual run-rate equals monthly × 12",
+            "PASS",
+            "All 15 scenarios",
+            "Independent Python recomputation",
+            "Not a first-year ramp",
+        ),
+        (
+            "S3 Standard + GIR GB equals retained media × overhead",
+            "PASS",
+            "All 15 scenarios",
+            "Formula identity check",
+            "Uniform upload assumption",
+        ),
+        (
+            "S3 and internet egress tiers",
+            "PASS",
+            "All tier boundaries",
+            "AWS offer ranges encoded explicitly",
+            "Rates can change",
+        ),
+        (
+            "ASG required MaxSize equals ceil(avg × peak factor)",
+            "PASS",
+            "All 15 scenarios",
+            "Formula identity check",
+            "Avg organisations/instance is not benchmarked",
+        ),
+        (
+            "Workbook package integrity",
+            "PASS",
+            "Canonical XLSX workbook",
+            "ZIP test + openpyxl reload",
+            "Spreadsheet application compatibility requires separate validation",
+        ),
     ]
     for r, values in enumerate(checks, start=check_start + 2):
         for c, value in enumerate(values, start=1):
@@ -969,13 +1594,10 @@ def make_workbook():
         ws.sheet_properties.pageSetUpPr.fitToPage = True
         ws.print_options.horizontalCentered = False
 
-    wb.save(OUT)
-    patch_formula_caches(OUT, *calculated_values())
-    return OUT
+    wb.save(output)
+    patch_formula_caches(output, *calculated_values())
+    return output
 
 
 if __name__ == "__main__":
-    path = make_workbook()
-    print(path)
-    print(make_google_sheets_copy(path, GOOGLE_OUT, static=False))
-    print(make_google_sheets_copy(path, GOOGLE_STATIC_OUT, static=True))
+    print(make_workbook())

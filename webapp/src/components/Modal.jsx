@@ -1,5 +1,5 @@
-import { useEffect } from "react";
-import { AnimatePresence, m } from "motion/react";
+import { useRef } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
 import Icon from "./Icon";
 import "./Modal.css";
 
@@ -10,58 +10,56 @@ export default function Modal({
   onClose,
   children,
   footer,
+  busy = false,
 }) {
-  useEffect(() => {
-    if (!open) return undefined;
-    function onKeyDown(event) {
-      if (event.key === "Escape") onClose();
-    }
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [onClose, open]);
-
+  const opener = useRef(null);
   return (
-    <AnimatePresence>
-      {open ? (
-        <m.div
-          className="modal-backdrop"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.14, ease: "easeOut" }}
-          onMouseDown={(event) =>
-            event.target === event.currentTarget && onClose()
-          }
-        >
-          <m.section
+    <Dialog.Root
+      open={open}
+      onOpenChange={(next) => !next && !busy && onClose()}
+    >
+      <Dialog.Portal>
+        <Dialog.Overlay className="modal-backdrop">
+          <Dialog.Content
             className="modal-card"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="modal-title"
-            initial={{ opacity: 0, y: 8, scale: 0.985 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 5, scale: 0.99 }}
-            transition={{ duration: 0.16, ease: "easeOut" }}
+            onOpenAutoFocus={() => {
+              opener.current = document.activeElement;
+            }}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              opener.current?.focus();
+            }}
+            {...(!description ? { "aria-describedby": undefined } : {})}
+            onEscapeKeyDown={(event) => busy && event.preventDefault()}
+            onPointerDownOutside={(event) => busy && event.preventDefault()}
           >
             <header className="modal-head">
               <div>
-                <h2 id="modal-title">{title}</h2>
-                {description ? <p>{description}</p> : null}
+                <Dialog.Title asChild>
+                  <h2>{title}</h2>
+                </Dialog.Title>
+                {description ? (
+                  <Dialog.Description asChild>
+                    <p>{description}</p>
+                  </Dialog.Description>
+                ) : null}
               </div>
-              <button
-                type="button"
-                className="icon-button"
-                aria-label="Close"
-                onClick={onClose}
-              >
-                <Icon name="close" size={18} />
-              </button>
+              <Dialog.Close asChild>
+                <button
+                  type="button"
+                  className="icon-button"
+                  disabled={busy}
+                  aria-label="Close dialog"
+                >
+                  <Icon name="close" size={18} />
+                </button>
+              </Dialog.Close>
             </header>
             <div className="modal-body">{children}</div>
             {footer ? <footer className="modal-footer">{footer}</footer> : null}
-          </m.section>
-        </m.div>
-      ) : null}
-    </AnimatePresence>
+          </Dialog.Content>
+        </Dialog.Overlay>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

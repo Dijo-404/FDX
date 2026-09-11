@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useCallback, useEffect, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import ConfirmAction from "../../components/ConfirmAction";
+import EventDeliveryPanel from "../../components/EventDeliveryPanel";
 import Badge from "../../components/Badge";
 import Icon from "../../components/Icon";
 import PageState from "../../components/PageState";
@@ -17,34 +19,70 @@ export default function EventDetail() {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   const participantsTable = useInfiniteScroll(
     data?.participantsList ?? [],
     "Recent event participants",
   );
+  const load = useCallback(async () => {
+    const result = await api(`/organization/events/${eventId}`);
+    setData(result);
+    setError("");
+  }, [eventId]);
   useEffect(() => {
-    api(`/organization/events/${eventId}`)
-      .then(setData)
-      .catch((requestError) => setError(requestError.message));
+    let disposed = false;
+    let active = false;
+    setData(null);
+    setError("");
+    const fetchEvent = async () => {
+      if (active || document.visibilityState === "hidden") return;
+      active = true;
+      try {
+        const result = await api(`/organization/events/${eventId}`);
+        if (!disposed) {
+          setData(result);
+          setError("");
+        }
+      } catch (requestError) {
+        if (!disposed) setError(requestError.message);
+      } finally {
+        active = false;
+      }
+    };
+    fetchEvent();
+    const timer = window.setInterval(fetchEvent, 5000);
+    document.addEventListener("visibilitychange", fetchEvent);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", fetchEvent);
+    };
   }, [eventId]);
   async function remove() {
-    if (
-      !window.confirm(
-        "Delete this event, every photo, face embedding, match, and gallery permanently?",
-      )
-    )
-      return;
     setDeleting(true);
     try {
       await deleteEvent(eventId);
       navigate("/organization/events", { replace: true });
     } catch (requestError) {
-      setError(requestError.message);
+      setDeleteError(requestError.message);
       setDeleting(false);
     }
   }
   return (
     <div className="page">
-      <PageState loading={!data && !error} error={error}>
+      <PageState
+        loading={!data && !error}
+        error={!data ? error : ""}
+        onRetry={() =>
+          load().catch((requestError) => setError(requestError.message))
+        }
+      >
+        {data && error ? (
+          <p className="notice error" role="alert">
+            Live update failed: {error}
+          </p>
+        ) : null}
         {data ? (
           <>
             <div className="page-head">
@@ -63,7 +101,10 @@ export default function EventDetail() {
                   <button
                     className="btn danger"
                     disabled={deleting}
-                    onClick={remove}
+                    onClick={() => {
+                      setDeleteError("");
+                      setConfirmDelete(true);
+                    }}
                   >
                     <Icon name="close" size={15} />
                     {deleting ? "Deleting…" : "Delete event"}
@@ -92,11 +133,12 @@ export default function EventDetail() {
               />
               <StatCard
                 icon="delivery"
-                label="Delivered"
+                label="Gallery emails sent"
                 value={data.delivered}
                 hint={`${data.deliveryCounts.ready ?? 0} ready`}
               />
             </div>
+            <EventDeliveryPanel event={data} onUpdated={load} />
             <div className="two-col">
               <section className="card section">
                 <div className="section-head">
@@ -104,9 +146,12 @@ export default function EventDetail() {
                     <h3>Recent participants</h3>
                     <p>Enrollment, matching and delivery state</p>
                   </div>
-                  <a href="/organization/participants" className="text-link">
+                  <Link
+                    to={`/organization/participants?event=${eventId}`}
+                    className="text-link"
+                  >
                     Manage all
-                  </a>
+                  </Link>
                 </div>
                 <div
                   className="table-wrap infinite-scroll"
@@ -143,6 +188,11 @@ export default function EventDetail() {
                       ))}
                     </tbody>
                   </table>
+                  {!data.participantsList.length ? (
+                    <p className="empty-note">
+                      Add participants to invite them to enroll for this event.
+                    </p>
+                  ) : null}
                 </div>
               </section>
               <section className="card section">
@@ -151,9 +201,12 @@ export default function EventDetail() {
                     <h3>Recent photos</h3>
                     <p>Object storage and ML processing state</p>
                   </div>
-                  <a href="/organization/uploads" className="text-link">
+                  <Link
+                    to={`/organization/uploads?event=${eventId}`}
+                    className="text-link"
+                  >
                     Upload more
-                  </a>
+                  </Link>
                 </div>
                 <div className="service-list">
                   {data.photosList.map((photo) => (
@@ -176,6 +229,17 @@ export default function EventDetail() {
           </>
         ) : null}
       </PageState>
+      <ConfirmAction
+        open={confirmDelete}
+        onClose={() => setConfirmDelete(false)}
+        title="Delete this event permanently?"
+        description="This removes every event photo, face embedding, participant match, and private gallery. This cannot be undone."
+        confirmLabel="Delete event"
+        onConfirm={remove}
+        pending={deleting}
+        error={deleteError}
+        danger
+      />
     </div>
   );
 }

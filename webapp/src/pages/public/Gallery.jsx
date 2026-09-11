@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { useParams } from "react-router-dom";
+import PageState from "../../components/PageState";
 import Icon from "../../components/Icon";
 import ResilientImage from "../../components/ResilientImage";
 import { api } from "../../lib/api";
@@ -39,6 +40,7 @@ const EXPORT_OPTIONS = [
 
 export default function Gallery() {
   const { token } = useParams();
+  const exportAbort = useRef(null);
   const [data, setData] = useState(null);
   const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -48,19 +50,31 @@ export default function Gallery() {
   const [selectedIds, setSelectedIds] = useState(() => new Set());
 
   useEffect(() => {
-    api(`/v2/public/gallery/${token}`)
+    const controller = new AbortController();
+    setData(null);
+    setLoadError("");
+    setExportJob(null);
+    setActiveExport("");
+    api(`/v2/public/gallery/${token}`, { signal: controller.signal })
       .then((response) => {
         setData(response.data);
         setSelectedIds(new Set());
       })
-      .catch((requestError) => setLoadError(requestError.message));
+      .catch((requestError) => {
+        if (!controller.signal.aborted) setLoadError(requestError.message);
+      });
+    return () => {
+      controller.abort();
+      exportAbort.current?.abort();
+    };
   }, [token]);
 
   const pollExport = useCallback(
-    async (exportId) => {
+    async (exportId, signal) => {
       for (let attempt = 0; attempt < 60; attempt += 1) {
         const response = await api(
           `/v2/public/gallery/${token}/exports/${exportId}`,
+          { signal },
         );
         setExportJob(response.data);
         if (response.data.status === "READY") return response.data;
@@ -75,7 +89,7 @@ export default function Gallery() {
     [token],
   );
 
-  async function prepareSelectedExport() {
+  async function prepareSelectedExport(signal) {
     const selectedPhotos = data.photos.filter((photo) =>
       selectedIds.has(photo.id),
     );
@@ -84,6 +98,7 @@ export default function Gallery() {
       const response = await api(`/v2/public/gallery/${token}/download-url`, {
         method: "POST",
         body: JSON.stringify({ media_id: selectedPhotos[0].id }),
+        signal,
       });
       return {
         photoCount: 1,
@@ -93,12 +108,13 @@ export default function Gallery() {
 
     const response = await api(`/v2/public/gallery/${token}/exports`, {
       method: "POST",
+      signal,
       body: JSON.stringify({
         media_ids: selectedPhotos.map((photo) => photo.id),
       }),
     });
     setExportJob(response.data);
-    const ready = await pollExport(response.data.export_id);
+    const ready = await pollExport(response.data.export_id, signal);
     return {
       photoCount: selectedPhotos.length,
       url: absoluteExportUrl(ready.download_url, window.location.origin),
@@ -106,6 +122,8 @@ export default function Gallery() {
   }
 
   async function exportSelected(provider) {
+    if (activeExport || !selectedIds.size) return;
+    exportAbort.current = new AbortController();
     setExportOpen(false);
     setActiveExport(provider);
     setActionError("");
@@ -116,8 +134,11 @@ export default function Gallery() {
     if (providerWindow) providerWindow.opener = null;
 
     try {
-      const prepared = await prepareSelectedExport();
-      if (!prepared) return;
+      const prepared = await prepareSelectedExport(exportAbort.current.signal);
+      if (!prepared) {
+        providerWindow?.close();
+        return;
+      }
       if (provider === "download") {
         window.location.assign(prepared.url);
         return;
@@ -141,7 +162,9 @@ export default function Gallery() {
       }
     } catch (requestError) {
       providerWindow?.close();
-      setActionError(requestError.message);
+      setExportJob(null);
+      if (requestError.name !== "AbortError")
+        setActionError(requestError.message);
     } finally {
       setActiveExport("");
     }
@@ -197,6 +220,7 @@ export default function Gallery() {
           <p>{data ? data.organization_name : "Loading securely…"}</p>
         </div>
       </header>
+      {!data && !loadError ? <PageState loading /> : null}
       {loadError ? (
         <p className="login-error" role="alert">
           {loadError}

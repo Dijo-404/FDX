@@ -18,11 +18,14 @@ export default function SuperAdminOverview() {
       <div className="page-head">
         <div>
           <p className="eyebrow">Platform overview</p>
-          <h2>Good morning, {user?.name?.split(" ")[0]}</h2>
+          <h2>Welcome back, {user?.name?.split(" ")[0]}</h2>
           <p>Live operational data from the FDX platform.</p>
         </div>
       </div>
-      <PageState loading={loading} error={error}>
+      <PageState
+        loading={loading && !dashboard}
+        error={!dashboard ? error : ""}
+      >
         {stats ? (
           <>
             <div className="stat-grid">

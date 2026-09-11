@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
+import PageState from "../../components/PageState";
 import Icon from "../../components/Icon";
 import ResilientImage from "../../components/ResilientImage";
 import { api, directUpload } from "../../lib/api";
@@ -34,7 +35,11 @@ export default function Enrollment() {
   const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
-    api(`/v2/public/enrollment/${token}`)
+    const controller = new AbortController();
+    setInfo(null);
+    setDone(null);
+    setError("");
+    api(`/v2/public/enrollment/${token}`, { signal: controller.signal })
       .then((response) => {
         setInfo(response.data);
         if (response.data.status === "verified") {
@@ -42,13 +47,36 @@ export default function Enrollment() {
           setSelectedPhotoIds(new Set());
         }
       })
-      .catch((requestError) => setError(requestError.message));
-    return () =>
+      .catch((requestError) => {
+        if (!controller.signal.aborted) setError(requestError.message);
+      });
+    return () => {
+      controller.abort();
       streamRef.current?.getTracks().forEach((track) => track.stop());
+    };
   }, [token]);
+
+  useEffect(
+    () => () => {
+      if (preview) URL.revokeObjectURL(preview);
+    },
+    [preview],
+  );
+
+  async function refreshPhotos() {
+    try {
+      setError("");
+      const response = await api(`/v2/public/enrollment/${token}`);
+      setDone(response.data);
+      setSelectedPhotoIds(new Set());
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  }
 
   async function camera() {
     try {
+      streamRef.current?.getTracks().forEach((track) => track.stop());
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: "user",
@@ -57,6 +85,10 @@ export default function Enrollment() {
         },
         audio: false,
       });
+      if (!videoRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       streamRef.current = stream;
       videoRef.current.srcObject = stream;
       await videoRef.current.play();
@@ -78,6 +110,10 @@ export default function Enrollment() {
     canvas.getContext("2d").drawImage(video, 0, 0);
     canvas.toBlob(
       (blob) => {
+        if (!blob) {
+          setError("The selfie could not be captured. Please try again.");
+          return;
+        }
         setImage(new File([blob], "selfie.jpg", { type: "image/jpeg" }));
         setPreview(URL.createObjectURL(blob));
         streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -89,7 +125,7 @@ export default function Enrollment() {
   }
 
   async function submit() {
-    if (!image || !consent) return;
+    if (!image || !consent || !info || submitting) return;
     setSubmitting(true);
     setError("");
     const consentBody = new FormData();
@@ -206,6 +242,20 @@ export default function Enrollment() {
   );
   const somePhotosSelected = selectedPhotoIds.size > 0 && !allPhotosSelected;
 
+  if (!info)
+    return (
+      <div className="public-shell">
+        <main className="public-card card">
+          <h1>Find your event photos</h1>
+          <PageState
+            loading={!error}
+            error={error}
+            onRetry={() => window.location.reload()}
+          />
+        </main>
+      </div>
+    );
+
   if (done)
     return (
       <div className="public-shell">
@@ -320,7 +370,15 @@ export default function Enrollment() {
               shown above to check for newly available matches.
             </div>
           )}
+          {error && !done.photos?.length ? (
+            <p className="login-error" role="alert">
+              {error}
+            </p>
+          ) : null}
           <div className="enrollment-results-actions">
+            <button className="btn primary" onClick={refreshPhotos}>
+              Check for new photos
+            </button>
             <button className="btn" onClick={resetEnrollment}>
               Use a different selfie
             </button>
@@ -346,7 +404,11 @@ export default function Enrollment() {
             </span>
           </div>
         ) : null}
-        {error ? <p className="login-error">{error}</p> : null}
+        {error ? (
+          <p className="login-error" role="alert">
+            {error}
+          </p>
+        ) : null}
         <div className="camera-frame">
           {preview ? (
             <img src={preview} alt="Captured selfie" />
@@ -377,13 +439,23 @@ export default function Enrollment() {
               <label className="btn">
                 Choose file
                 <input
-                  hidden
+                  className="visually-hidden"
+                  aria-label="Choose a selfie file"
                   type="file"
-                  accept="image/*"
+                  accept="image/jpeg,image/png,image/webp"
                   capture="user"
                   onChange={(event) => {
                     const file = event.target.files[0];
                     if (file) {
+                      if (!/^image\/(jpeg|png|webp)$/.test(file.type)) {
+                        setError("Choose a JPG, PNG, or WebP selfie.");
+                        return;
+                      }
+                      streamRef.current
+                        ?.getTracks()
+                        .forEach((track) => track.stop());
+                      setCameraReady(false);
+                      setError("");
                       setImage(file);
                       setPreview(URL.createObjectURL(file));
                     }
@@ -417,7 +489,7 @@ export default function Enrollment() {
         </label>
         <button
           className="btn primary"
-          disabled={!image || !consent || submitting}
+          disabled={!info || !image || !consent || submitting}
           onClick={submit}
         >
           {submitting ? "Verifying face…" : "Submit secure enrollment"}

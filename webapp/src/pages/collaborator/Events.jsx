@@ -1,3 +1,5 @@
+import { localDate } from "../../lib/eventDates";
+import useAsyncAction from "../../hooks/useAsyncAction";
 import { useState } from "react";
 import Badge from "../../components/Badge";
 import Icon from "../../components/Icon";
@@ -5,7 +7,7 @@ import Modal from "../../components/Modal";
 import Select from "../../components/Select";
 import { usePlatform } from "../../context/PlatformContext";
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = localDate;
 const emptyForm = () => ({
   organizationId: "",
   name: "",
@@ -15,6 +17,7 @@ const emptyForm = () => ({
 });
 
 export default function CollaboratorEvents() {
+  const action = useAsyncAction();
   const { organizations, events, addCollaboratorEvent } = usePlatform();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(emptyForm);
@@ -24,13 +27,15 @@ export default function CollaboratorEvents() {
 
   async function submit(event) {
     event.preventDefault();
-    const created = await addCollaboratorEvent({
-      ...form,
-      organizationId: selectedOrganizationId,
+    await action.run(async () => {
+      const created = await addCollaboratorEvent({
+        ...form,
+        organizationId: selectedOrganizationId,
+      });
+      setNotice(`${created.name} was created for ${created.organization}.`);
+      setForm(emptyForm());
+      setOpen(false);
     });
-    setNotice(`${created.name} was created for ${created.organization}.`);
-    setForm(emptyForm());
-    setOpen(false);
   }
 
   return (
@@ -99,20 +104,37 @@ export default function CollaboratorEvents() {
 
       <Modal
         open={open}
-        onClose={() => setOpen(false)}
+        busy={action.pending}
+        onClose={() => {
+          setOpen(false);
+          action.clearError();
+        }}
         title="Create event"
         description="The organization’s default retention policy is applied automatically."
         footer={
           <>
-            <button className="btn" onClick={() => setOpen(false)}>
+            <button
+              className="btn"
+              disabled={action.pending}
+              onClick={() => setOpen(false)}
+            >
               Cancel
             </button>
-            <button className="btn primary" form="collaborator-event-form">
+            <button
+              className="btn primary"
+              disabled={action.pending}
+              form="collaborator-event-form"
+            >
               Create event
             </button>
           </>
         }
       >
+        {action.error ? (
+          <p className="notice error" role="alert">
+            {action.error}
+          </p>
+        ) : null}
         <form
           id="collaborator-event-form"
           className="form-grid"
@@ -133,8 +155,9 @@ export default function CollaboratorEvents() {
             />
           </div>
           <div className="field full">
-            <label>Event name</label>
+            <label htmlFor="events-field-1">Event name</label>
             <input
+              id="events-field-1"
               required
               value={form.name}
               onChange={(event) =>
@@ -143,8 +166,9 @@ export default function CollaboratorEvents() {
             />
           </div>
           <div className="field full">
-            <label>Description</label>
+            <label htmlFor="events-field-2">Description</label>
             <textarea
+              id="events-field-2"
               rows="3"
               value={form.description}
               onChange={(event) =>
@@ -153,8 +177,9 @@ export default function CollaboratorEvents() {
             />
           </div>
           <div className="field">
-            <label>Date</label>
+            <label htmlFor="events-field-3">Date</label>
             <input
+              id="events-field-3"
               required
               type="date"
               value={form.date}
@@ -164,8 +189,9 @@ export default function CollaboratorEvents() {
             />
           </div>
           <div className="field">
-            <label>Location</label>
+            <label htmlFor="events-field-4">Location</label>
             <input
+              id="events-field-4"
               required
               value={form.location}
               onChange={(event) =>

@@ -24,6 +24,7 @@ jobs:
       - run: npm ci
       - run: npm run format:check
       - run: npm run lint
+      - run: npm test
       - run: npm run build
       - run: npm audit --audit-level=high
 
@@ -57,13 +58,16 @@ jobs:
         run: |
           echo "JWT_SECRET=$(openssl rand -hex 48)" >> "$GITHUB_ENV"
           echo "FDX_SUPER_ADMIN_PASSWORD=Fdx-$(openssl rand -hex 24)" >> "$GITHUB_ENV"
-      - run: pip install -r backend/requirements.txt ruff pytest pip-audit
-      - run: ruff check backend
-      - run: ruff format --check backend
-      - run: python -m compileall -q backend/app backend/alembic
+      - run: pip install -r backend/requirements-dev.txt
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: python -m compileall -q backend tools face-processing/service/tests
       - run: alembic -c backend/alembic.ini upgrade head
+      - run: alembic -c backend/alembic.ini check
       - run: pytest -q backend/tests
       - run: pip-audit -r backend/requirements.txt
+      - run: pip-audit -r face-processing/service/requirements-cpu.txt
+      - run: pip-audit -r face-processing/service/requirements-gpu.txt
 
   infrastructure:
     runs-on: ubuntu-latest
@@ -81,8 +85,9 @@ jobs:
           EMAIL_WEBHOOK_SECRET="$(openssl rand -hex 48)" \
           docker compose -f compose.local.yml config --quiet
       - run: cfn-lint deploy/aws/platform.yml
+      - run: python -m unittest discover -s deploy/aws/tests
       - run: sudo apt-get update && sudo apt-get install -y shellcheck
-      - run: find . -path './.venv' -prune -o -name '*.sh' -type f -print0 | xargs -0 shellcheck
+      - run: git ls-files -z -- '*.sh' | xargs -0 shellcheck
       - run: bash -n run-platform.sh stop-platform.sh
       - run: sh -n deploy/aws/publish.sh tools/verify_models.sh backend/entrypoint.sh
 
@@ -92,3 +97,5 @@ jobs:
       - uses: actions/checkout@v5
       - run: docker build -f backend/Dockerfile -t fdx-api:ci .
       - run: docker build -f webapp/Dockerfile -t fdx-web:ci .
+      - run: FDX_WEB_IMAGE=fdx-web:ci ./tools/test_proxy.sh
+      - run: docker build -f face-processing/service/Dockerfile -t fdx-ml:ci .

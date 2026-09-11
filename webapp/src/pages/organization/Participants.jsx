@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import useAsyncAction from "../../hooks/useAsyncAction";
 import Badge from "../../components/Badge";
 import Dropzone from "../../components/Dropzone";
 import Icon from "../../components/Icon";
@@ -14,7 +16,9 @@ export default function Participants() {
     validateParticipantImport,
     confirmParticipantImport,
   } = usePlatform();
-  const [eventId, setEventId] = useState("");
+  const [searchParams] = useSearchParams();
+  const action = useAsyncAction();
+  const [eventId, setEventId] = useState(searchParams.get("event") || "");
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [queued, setQueued] = useState(null);
@@ -37,18 +41,20 @@ export default function Participants() {
   const invited = participants.filter((p) => p.enrollment === "invited").length;
   async function runImport() {
     if (!queued || !selectedEvent) return;
-    if (!preview) {
-      const result = await validateParticipantImport(selectedEvent, queued);
-      setPreview(result);
-      return;
-    }
-    const result = await confirmParticipantImport(selectedEvent, preview.id);
-    setNotice(
-      `${result.participants_created} participants imported and invitations queued`,
-    );
-    setQueued(null);
-    setPreview(null);
-    setOpen(false);
+    await action.run(async () => {
+      if (!preview) {
+        const result = await validateParticipantImport(selectedEvent, queued);
+        setPreview(result);
+        return;
+      }
+      const result = await confirmParticipantImport(selectedEvent, preview.id);
+      setNotice(
+        `${result.participants_created} participants imported and invitations queued`,
+      );
+      setQueued(null);
+      setPreview(null);
+      setOpen(false);
+    });
   }
   return (
     <div className="page">
@@ -93,7 +99,7 @@ export default function Participants() {
         />
         <StatCard
           icon="delivery"
-          label="Galleries delivered"
+          label="Gallery emails sent"
           value={participants.filter((p) => p.delivery === "delivered").length}
           hint="Expiring private links"
         />
@@ -122,6 +128,7 @@ export default function Participants() {
               setQuery(event.target.value);
               participantsTable.reset();
             }}
+            aria-label="Search name or email"
             placeholder="Search name or email"
           />
         </div>
@@ -179,19 +186,32 @@ export default function Participants() {
           <p className="empty-note">No participants found.</p>
         ) : null}
       </div>
+      {action.error && !open ? (
+        <p className="notice error" role="alert">
+          {action.error}
+        </p>
+      ) : null}
       <Modal
         open={open}
-        onClose={() => setOpen(false)}
+        busy={action.pending}
+        onClose={() => {
+          setOpen(false);
+          action.clearError();
+        }}
         title="Import participants"
         description="CSV or Excel columns: Name, Email. Duplicates are validated before import."
         footer={
           <>
-            <button className="btn" onClick={() => setOpen(false)}>
+            <button
+              className="btn"
+              disabled={action.pending}
+              onClick={() => setOpen(false)}
+            >
               Cancel
             </button>
             <button
               className="btn primary"
-              disabled={!queued || !selectedEvent}
+              disabled={action.pending || !queued || !selectedEvent}
               onClick={runImport}
             >
               {preview ? "Confirm import" : "Validate import"}
@@ -199,12 +219,22 @@ export default function Participants() {
           </>
         }
       >
+        {action.error ? (
+          <p className="notice error" role="alert">
+            {action.error}
+          </p>
+        ) : null}
         <div className="form-grid single">
           <div className="field">
             <label>Event</label>
             <Select
               value={selectedEvent}
-              onValueChange={setEventId}
+              disabled={action.pending}
+              onValueChange={(value) => {
+                setEventId(value);
+                setPreview(null);
+                action.clearError();
+              }}
               ariaLabel="Event"
               options={events.map((event) => ({
                 value: event.id,
@@ -217,6 +247,7 @@ export default function Participants() {
             hint="Drop .csv, .xlsx or click to browse"
             accept=".csv,.xls,.xlsx,.xlsm"
             multiple={false}
+            disabled={action.pending}
             onFiles={(files) => {
               setQueued(files[0]);
               setPreview(null);

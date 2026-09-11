@@ -1,10 +1,12 @@
+import useAsyncAction from "../../hooks/useAsyncAction";
 import Badge from "../../components/Badge";
 import Icon from "../../components/Icon";
 import { usePlatform } from "../../context/PlatformContext";
 import useInfiniteScroll from "../../hooks/useInfiniteScroll";
 
 export default function EmailOutbox({ embedded = false }) {
-  const { emails, retryEmail } = usePlatform();
+  const action = useAsyncAction();
+  const { emails, emailTotal, retryEmail } = usePlatform();
   const emailsTable = useInfiniteScroll(emails, "Email delivery records");
   return (
     <section
@@ -16,11 +18,16 @@ export default function EmailOutbox({ embedded = false }) {
           <p className="eyebrow">Notification service</p>
           {embedded ? <h3>Email delivery</h3> : <h2>Email delivery</h2>}
           <p>
-            Persistent delivery history for invitations, enrollment links, and
-            private galleries.
+            Invitations, enrollment links, and private galleries · Showing{" "}
+            {emails.length} of {emailTotal ?? emails.length} email records.
           </p>
         </div>
       </div>
+      {action.error ? (
+        <p className="notice error" role="alert">
+          {action.error}
+        </p>
+      ) : null}
       <div
         className="card table-wrap infinite-scroll"
         {...emailsTable.scrollProps}
@@ -63,7 +70,8 @@ export default function EmailOutbox({ embedded = false }) {
                   {email.status === "failed" ? (
                     <button
                       className="btn small"
-                      onClick={() => retryEmail(email.id)}
+                      disabled={action.pending}
+                      onClick={() => action.run(() => retryEmail(email.id))}
                     >
                       <Icon name="processing" size={14} /> Retry
                     </button>

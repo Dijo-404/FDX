@@ -47,68 +47,158 @@ Resources:
     Properties: { VpcId: !Ref Vpc, InternetGatewayId: !Ref InternetGateway }
   PublicSubnetA:
     Type: AWS::EC2::Subnet
-    Properties: { VpcId: !Ref Vpc, CidrBlock: 10.42.0.0/24, AvailabilityZone: !Select [0, !GetAZs ""], MapPublicIpOnLaunch: true }
+    Properties:
+      {
+        VpcId: !Ref Vpc,
+        CidrBlock: 10.42.0.0/24,
+        AvailabilityZone: !Select [0, !GetAZs ""],
+        MapPublicIpOnLaunch: true,
+      }
   PublicSubnetB:
     Type: AWS::EC2::Subnet
-    Properties: { VpcId: !Ref Vpc, CidrBlock: 10.42.1.0/24, AvailabilityZone: !Select [1, !GetAZs ""], MapPublicIpOnLaunch: true }
+    Properties:
+      {
+        VpcId: !Ref Vpc,
+        CidrBlock: 10.42.1.0/24,
+        AvailabilityZone: !Select [1, !GetAZs ""],
+        MapPublicIpOnLaunch: true,
+      }
   PrivateSubnetA:
     Type: AWS::EC2::Subnet
-    Properties: { VpcId: !Ref Vpc, CidrBlock: 10.42.10.0/24, AvailabilityZone: !Select [0, !GetAZs ""] }
+    Properties:
+      {
+        VpcId: !Ref Vpc,
+        CidrBlock: 10.42.10.0/24,
+        AvailabilityZone: !Select [0, !GetAZs ""],
+      }
   PrivateSubnetB:
     Type: AWS::EC2::Subnet
-    Properties: { VpcId: !Ref Vpc, CidrBlock: 10.42.11.0/24, AvailabilityZone: !Select [1, !GetAZs ""] }
+    Properties:
+      {
+        VpcId: !Ref Vpc,
+        CidrBlock: 10.42.11.0/24,
+        AvailabilityZone: !Select [1, !GetAZs ""],
+      }
   NatEip:
     Type: AWS::EC2::EIP
     DependsOn: GatewayAttachment
     Properties: { Domain: vpc }
   NatGateway:
     Type: AWS::EC2::NatGateway
-    Properties: { AllocationId: !GetAtt NatEip.AllocationId, SubnetId: !Ref PublicSubnetA }
+    Properties:
+      {
+        AllocationId: !GetAtt NatEip.AllocationId,
+        SubnetId: !Ref PublicSubnetA,
+      }
   PublicRouteTable:
     Type: AWS::EC2::RouteTable
     Properties: { VpcId: !Ref Vpc }
   PublicDefaultRoute:
     Type: AWS::EC2::Route
     DependsOn: GatewayAttachment
-    Properties: { RouteTableId: !Ref PublicRouteTable, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref InternetGateway }
-  PublicRouteA: { Type: AWS::EC2::SubnetRouteTableAssociation, Properties: { SubnetId: !Ref PublicSubnetA, RouteTableId: !Ref PublicRouteTable } }
-  PublicRouteB: { Type: AWS::EC2::SubnetRouteTableAssociation, Properties: { SubnetId: !Ref PublicSubnetB, RouteTableId: !Ref PublicRouteTable } }
+    Properties:
+      {
+        RouteTableId: !Ref PublicRouteTable,
+        DestinationCidrBlock: 0.0.0.0/0,
+        GatewayId: !Ref InternetGateway,
+      }
+  PublicRouteA:
+    {
+      Type: AWS::EC2::SubnetRouteTableAssociation,
+      Properties:
+        { SubnetId: !Ref PublicSubnetA, RouteTableId: !Ref PublicRouteTable },
+    }
+  PublicRouteB:
+    {
+      Type: AWS::EC2::SubnetRouteTableAssociation,
+      Properties:
+        { SubnetId: !Ref PublicSubnetB, RouteTableId: !Ref PublicRouteTable },
+    }
   PrivateRouteTable:
     Type: AWS::EC2::RouteTable
     Properties: { VpcId: !Ref Vpc }
   PrivateDefaultRoute:
     Type: AWS::EC2::Route
-    Properties: { RouteTableId: !Ref PrivateRouteTable, DestinationCidrBlock: 0.0.0.0/0, NatGatewayId: !Ref NatGateway }
-  PrivateRouteA: { Type: AWS::EC2::SubnetRouteTableAssociation, Properties: { SubnetId: !Ref PrivateSubnetA, RouteTableId: !Ref PrivateRouteTable } }
-  PrivateRouteB: { Type: AWS::EC2::SubnetRouteTableAssociation, Properties: { SubnetId: !Ref PrivateSubnetB, RouteTableId: !Ref PrivateRouteTable } }
+    Properties:
+      {
+        RouteTableId: !Ref PrivateRouteTable,
+        DestinationCidrBlock: 0.0.0.0/0,
+        NatGatewayId: !Ref NatGateway,
+      }
+  PrivateRouteA:
+    {
+      Type: AWS::EC2::SubnetRouteTableAssociation,
+      Properties:
+        { SubnetId: !Ref PrivateSubnetA, RouteTableId: !Ref PrivateRouteTable },
+    }
+  PrivateRouteB:
+    {
+      Type: AWS::EC2::SubnetRouteTableAssociation,
+      Properties:
+        { SubnetId: !Ref PrivateSubnetB, RouteTableId: !Ref PrivateRouteTable },
+    }
 
   AlbSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
       GroupDescription: Public HTTPS to FDX ALB
       VpcId: !Ref Vpc
-      SecurityGroupIngress: [{ IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0 }]
+      SecurityGroupIngress:
+        [{ IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0 }]
   AppSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
       GroupDescription: FDX application hosts
       VpcId: !Ref Vpc
-      SecurityGroupIngress: [{ IpProtocol: tcp, FromPort: 8080, ToPort: 8080, SourceSecurityGroupId: !Ref AlbSecurityGroup }]
+      SecurityGroupIngress:
+        [
+          {
+            IpProtocol: tcp,
+            FromPort: 8080,
+            ToPort: 8080,
+            SourceSecurityGroupId: !Ref AlbSecurityGroup,
+          },
+        ]
   DataSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
       GroupDescription: FDX private data services
       VpcId: !Ref Vpc
       SecurityGroupIngress:
-        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, SourceSecurityGroupId: !Ref AppSecurityGroup }
-        - { IpProtocol: tcp, FromPort: 6379, ToPort: 6379, SourceSecurityGroupId: !Ref AppSecurityGroup }
-        - { IpProtocol: tcp, FromPort: 9094, ToPort: 9094, SourceSecurityGroupId: !Ref AppSecurityGroup }
+        - {
+            IpProtocol: tcp,
+            FromPort: 5432,
+            ToPort: 5432,
+            SourceSecurityGroupId: !Ref AppSecurityGroup,
+          }
+        - {
+            IpProtocol: tcp,
+            FromPort: 6379,
+            ToPort: 6379,
+            SourceSecurityGroupId: !Ref AppSecurityGroup,
+          }
+        - {
+            IpProtocol: tcp,
+            FromPort: 9094,
+            ToPort: 9094,
+            SourceSecurityGroupId: !Ref AppSecurityGroup,
+          }
 
   MediaBucket:
     Type: AWS::S3::Bucket
     Properties:
-      BucketEncryption: { ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }] }
-      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      BucketEncryption:
+        {
+          ServerSideEncryptionConfiguration:
+            [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }],
+        }
+      PublicAccessBlockConfiguration:
+        {
+          BlockPublicAcls: true,
+          BlockPublicPolicy: true,
+          IgnorePublicAcls: true,
+          RestrictPublicBuckets: true,
+        }
       VersioningConfiguration: { Status: Enabled }
       CorsConfiguration:
         CorsRules:
@@ -122,7 +212,13 @@ Resources:
           - Id: ArchiveEventMedia
             Prefix: organizations/
             Status: Enabled
-            Transitions: [{ StorageClass: GLACIER_IR, TransitionInDays: !Ref ArchiveAfterDays }]
+            Transitions:
+              [
+                {
+                  StorageClass: GLACIER_IR,
+                  TransitionInDays: !Ref ArchiveAfterDays,
+                },
+              ]
             ExpirationInDays: !Ref DeleteAfterDays
             NoncurrentVersionExpiration: { NoncurrentDays: 30 }
             AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 }
@@ -138,11 +234,35 @@ Resources:
             Effect: Deny
             Principal: "*"
             Action: s3:*
-            Resource: [!GetAtt MediaBucket.Arn, !Sub '${MediaBucket.Arn}/*']
+            Resource: [!GetAtt MediaBucket.Arn, !Sub "${MediaBucket.Arn}/*"]
             Condition: { Bool: { "aws:SecureTransport": "false" } }
-  ApiRepository: { Type: AWS::ECR::Repository, Properties: { ImageScanningConfiguration: { ScanOnPush: true }, ImageTagMutability: MUTABLE } }
-  WebRepository: { Type: AWS::ECR::Repository, Properties: { ImageScanningConfiguration: { ScanOnPush: true }, ImageTagMutability: MUTABLE } }
-  MlRepository: { Type: AWS::ECR::Repository, Properties: { ImageScanningConfiguration: { ScanOnPush: true }, ImageTagMutability: MUTABLE } }
+  ApiRepository:
+    {
+      Type: AWS::ECR::Repository,
+      Properties:
+        {
+          ImageScanningConfiguration: { ScanOnPush: true },
+          ImageTagMutability: IMMUTABLE,
+        },
+    }
+  WebRepository:
+    {
+      Type: AWS::ECR::Repository,
+      Properties:
+        {
+          ImageScanningConfiguration: { ScanOnPush: true },
+          ImageTagMutability: IMMUTABLE,
+        },
+    }
+  MlRepository:
+    {
+      Type: AWS::ECR::Repository,
+      Properties:
+        {
+          ImageScanningConfiguration: { ScanOnPush: true },
+          ImageTagMutability: IMMUTABLE,
+        },
+    }
 
   EmailIdentity:
     Type: AWS::SES::EmailIdentity
@@ -151,23 +271,51 @@ Resources:
   DatabaseSecret:
     Type: AWS::SecretsManager::Secret
     Properties:
-      GenerateSecretString: { SecretStringTemplate: '{"username":"fdx"}', GenerateStringKey: password, PasswordLength: 32, ExcludePunctuation: true }
+      GenerateSecretString:
+        {
+          SecretStringTemplate: '{"username":"fdx"}',
+          GenerateStringKey: password,
+          PasswordLength: 32,
+          ExcludePunctuation: true,
+        }
   JwtSecret:
     Type: AWS::SecretsManager::Secret
     Properties:
-      GenerateSecretString: { SecretStringTemplate: '{}', GenerateStringKey: value, PasswordLength: 64, ExcludePunctuation: true }
+      GenerateSecretString:
+        {
+          SecretStringTemplate: "{}",
+          GenerateStringKey: value,
+          PasswordLength: 64,
+          ExcludePunctuation: true,
+        }
   AdminSecret:
     Type: AWS::SecretsManager::Secret
     Properties:
-      GenerateSecretString: { SecretStringTemplate: !Sub '{"email":"${SuperAdminEmail}"}', GenerateStringKey: password, PasswordLength: 32, ExcludePunctuation: true }
+      GenerateSecretString:
+        {
+          SecretStringTemplate: !Sub '{"email":"${SuperAdminEmail}"}',
+          GenerateStringKey: password,
+          PasswordLength: 32,
+          ExcludePunctuation: true,
+        }
   EmailWebhookSecret:
     Type: AWS::SecretsManager::Secret
     Properties:
-      GenerateSecretString: { SecretStringTemplate: '{}', GenerateStringKey: value, PasswordLength: 64, ExcludePunctuation: true }
+      GenerateSecretString:
+        {
+          SecretStringTemplate: "{}",
+          GenerateStringKey: value,
+          PasswordLength: 64,
+          ExcludePunctuation: true,
+        }
 
   DatabaseSubnetGroup:
     Type: AWS::RDS::DBSubnetGroup
-    Properties: { DBSubnetGroupDescription: FDX private database subnets, SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB] }
+    Properties:
+      {
+        DBSubnetGroupDescription: FDX private database subnets,
+        SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB],
+      }
   Database:
     Type: AWS::RDS::DBInstance
     DeletionPolicy: Snapshot
@@ -181,8 +329,8 @@ Resources:
       StorageEncrypted: true
       MultiAZ: true
       DBName: fdx
-      MasterUsername: !Sub '{{resolve:secretsmanager:${DatabaseSecret}:SecretString:username}}'
-      MasterUserPassword: !Sub '{{resolve:secretsmanager:${DatabaseSecret}:SecretString:password}}'
+      MasterUsername: !Sub "{{resolve:secretsmanager:${DatabaseSecret}:SecretString:username}}"
+      MasterUserPassword: !Sub "{{resolve:secretsmanager:${DatabaseSecret}:SecretString:password}}"
       DBSubnetGroupName: !Ref DatabaseSubnetGroup
       VPCSecurityGroups: [!Ref DataSecurityGroup]
       BackupRetentionPeriod: 14
@@ -191,7 +339,11 @@ Resources:
 
   RedisSubnetGroup:
     Type: AWS::ElastiCache::SubnetGroup
-    Properties: { Description: FDX Redis subnets, SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB] }
+    Properties:
+      {
+        Description: FDX Redis subnets,
+        SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB],
+      }
   RedisReplicationGroup:
     Type: AWS::ElastiCache::ReplicationGroup
     Properties:
@@ -217,37 +369,103 @@ Resources:
         ClientSubnets: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
         SecurityGroups: [!Ref DataSecurityGroup]
         StorageInfo: { EBSStorageInfo: { VolumeSize: 100 } }
-      EncryptionInfo: { EncryptionInTransit: { ClientBroker: TLS, InCluster: true } }
+      EncryptionInfo:
+        { EncryptionInTransit: { ClientBroker: TLS, InCluster: true } }
       ClientAuthentication: { Unauthenticated: { Enabled: true } }
       EnhancedMonitoring: PER_BROKER
 
   ApplicationRole:
     Type: AWS::IAM::Role
     Properties:
-      AssumeRolePolicyDocument: { Version: "2012-10-17", Statement: [{ Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: sts:AssumeRole }] }
+      AssumeRolePolicyDocument:
+        {
+          Version: "2012-10-17",
+          Statement:
+            [
+              {
+                Effect: Allow,
+                Principal: { Service: ec2.amazonaws.com },
+                Action: sts:AssumeRole,
+              },
+            ],
+        }
       ManagedPolicyArns: [arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore]
       Policies:
         - PolicyName: FdxRuntime
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
-              - { Effect: Allow, Action: [s3:GetObject, s3:PutObject, s3:DeleteObject], Resource: !Sub '${MediaBucket.Arn}/*' }
-              - { Effect: Allow, Action: [s3:ListBucket], Resource: !GetAtt MediaBucket.Arn }
-              - { Effect: Allow, Action: [ses:SendEmail], Resource: '*' }
-              - { Effect: Allow, Action: [kafka:GetBootstrapBrokers], Resource: !Ref KafkaCluster }
-              - { Effect: Allow, Action: [secretsmanager:GetSecretValue], Resource: [!Ref DatabaseSecret, !Ref JwtSecret, !Ref AdminSecret, !Ref EmailWebhookSecret] }
-              - { Effect: Allow, Action: [ecr:GetAuthorizationToken], Resource: '*' }
-              - { Effect: Allow, Action: [ecr:BatchGetImage, ecr:GetDownloadUrlForLayer, ecr:BatchCheckLayerAvailability], Resource: [!GetAtt ApiRepository.Arn, !GetAtt WebRepository.Arn, !GetAtt MlRepository.Arn] }
+              - {
+                  Effect: Allow,
+                  Action: [s3:GetObject, s3:PutObject, s3:DeleteObject],
+                  Resource: !Sub "${MediaBucket.Arn}/*",
+                }
+              - {
+                  Effect: Allow,
+                  Action: [s3:ListBucket],
+                  Resource: !GetAtt MediaBucket.Arn,
+                }
+              - { Effect: Allow, Action: [ses:SendEmail], Resource: "*" }
+              - {
+                  Effect: Allow,
+                  Action: [kafka:GetBootstrapBrokers],
+                  Resource: !Ref KafkaCluster,
+                }
+              - {
+                  Effect: Allow,
+                  Action: [secretsmanager:GetSecretValue],
+                  Resource:
+                    [
+                      !Ref DatabaseSecret,
+                      !Ref JwtSecret,
+                      !Ref AdminSecret,
+                      !Ref EmailWebhookSecret,
+                    ],
+                }
+              - {
+                  Effect: Allow,
+                  Action: [ecr:GetAuthorizationToken],
+                  Resource: "*",
+                }
+              - {
+                  Effect: Allow,
+                  Action:
+                    [
+                      ecr:BatchGetImage,
+                      ecr:GetDownloadUrlForLayer,
+                      ecr:BatchCheckLayerAvailability,
+                    ],
+                  Resource:
+                    [
+                      !GetAtt ApiRepository.Arn,
+                      !GetAtt WebRepository.Arn,
+                      !GetAtt MlRepository.Arn,
+                    ],
+                }
   InstanceProfile:
     Type: AWS::IAM::InstanceProfile
     Properties: { Roles: [!Ref ApplicationRole] }
 
   LoadBalancer:
     Type: AWS::ElasticLoadBalancingV2::LoadBalancer
-    Properties: { Scheme: internet-facing, SecurityGroups: [!Ref AlbSecurityGroup], Subnets: [!Ref PublicSubnetA, !Ref PublicSubnetB] }
+    Properties:
+      LoadBalancerAttributes:
+        - Key: routing.http.xff_header_processing.mode
+          Value: append
+      Scheme: internet-facing
+      SecurityGroups: [!Ref AlbSecurityGroup]
+      Subnets: [!Ref PublicSubnetA, !Ref PublicSubnetB]
   TargetGroup:
     Type: AWS::ElasticLoadBalancingV2::TargetGroup
-    Properties: { VpcId: !Ref Vpc, Port: 8080, Protocol: HTTP, HealthCheckPath: /api/health, Matcher: { HttpCode: "200" }, TargetType: instance }
+    Properties:
+      {
+        VpcId: !Ref Vpc,
+        Port: 8080,
+        Protocol: HTTP,
+        HealthCheckPath: /health/ready,
+        Matcher: { HttpCode: "200" },
+        TargetType: instance,
+      }
   HttpsListener:
     Type: AWS::ElasticLoadBalancingV2::Listener
     Properties:
@@ -261,41 +479,55 @@ Resources:
     Type: AWS::EC2::LaunchTemplate
     Properties:
       LaunchTemplateData:
-        ImageId: '{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64}}'
+        ImageId: "{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64}}"
         InstanceType: !Ref InstanceType
         IamInstanceProfile: { Arn: !GetAtt InstanceProfile.Arn }
         SecurityGroupIds: [!Ref AppSecurityGroup]
-        MetadataOptions: { HttpTokens: required }
-        BlockDeviceMappings: [{ DeviceName: /dev/xvda, Ebs: { Encrypted: true, VolumeSize: 100, VolumeType: gp3 } }]
+        MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 2 }
+        BlockDeviceMappings:
+          [
+            {
+              DeviceName: /dev/xvda,
+              Ebs: { Encrypted: true, VolumeSize: 100, VolumeType: gp3 },
+            },
+          ]
         UserData:
           Fn::Base64: !Sub |
             #!/bin/bash
             set -euo pipefail
+            umask 077
             dnf install -y docker awscli jq
             systemctl enable --now docker
             mkdir -p /usr/local/lib/docker/cli-plugins
             curl -fsSL https://github.com/docker/compose/releases/download/${DockerComposeVersion}/docker-compose-linux-x86_64 -o /usr/local/lib/docker/cli-plugins/docker-compose
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
             mkdir -p /opt/fdx/face-processing/models/detection /opt/fdx/face-processing/models/recognition
-            until aws s3 cp s3://${MediaBucket}/deployments/compose.cloud.yml /opt/fdx/compose.cloud.yml --region ${AWS::Region}; do sleep 30; done
-            aws s3 cp s3://${MediaBucket}/face-processing/models/detection/retinaface-r50.onnx /opt/fdx/face-processing/models/detection/retinaface-r50.onnx --region ${AWS::Region}
-            aws s3 cp s3://${MediaBucket}/face-processing/models/recognition/adaface-ir101-ms1mv2.onnx /opt/fdx/face-processing/models/recognition/adaface-ir101-ms1mv2.onnx --region ${AWS::Region}
+            until aws s3 cp s3://${MediaBucket}/deployments/current.json /opt/fdx/release.json --region ${AWS::Region}; do sleep 30; done
+            RELEASE_COMPOSE_KEY=$(jq -er .compose_key /opt/fdx/release.json)
+            RELEASE_DETECTOR_KEY=$(jq -er .detector_key /opt/fdx/release.json)
+            RELEASE_EMBEDDER_KEY=$(jq -er .embedder_key /opt/fdx/release.json)
+            aws s3 cp "s3://${MediaBucket}/$RELEASE_COMPOSE_KEY" /opt/fdx/compose.cloud.yml --region ${AWS::Region}
+            aws s3 cp "s3://${MediaBucket}/$RELEASE_DETECTOR_KEY" /opt/fdx/face-processing/models/detection/retinaface-r50.onnx --region ${AWS::Region}
+            aws s3 cp "s3://${MediaBucket}/$RELEASE_EMBEDDER_KEY" /opt/fdx/face-processing/models/recognition/adaface-ir101-ms1mv2.onnx --region ${AWS::Region}
+            chmod 0755 /opt/fdx/face-processing/models /opt/fdx/face-processing/models/detection /opt/fdx/face-processing/models/recognition
+            chmod 0444 /opt/fdx/face-processing/models/detection/retinaface-r50.onnx /opt/fdx/face-processing/models/recognition/adaface-ir101-ms1mv2.onnx
             DB_SECRET=$(aws secretsmanager get-secret-value --secret-id ${DatabaseSecret} --query SecretString --output text --region ${AWS::Region})
             JWT_SECRET_VALUE=$(aws secretsmanager get-secret-value --secret-id ${JwtSecret} --query SecretString --output text --region ${AWS::Region})
             ADMIN_SECRET_VALUE=$(aws secretsmanager get-secret-value --secret-id ${AdminSecret} --query SecretString --output text --region ${AWS::Region})
             EMAIL_WEBHOOK_SECRET_VALUE=$(aws secretsmanager get-secret-value --secret-id ${EmailWebhookSecret} --query SecretString --output text --region ${AWS::Region})
             KAFKA_BROKERS=$(aws kafka get-bootstrap-brokers --cluster-arn ${KafkaCluster} --query BootstrapBrokerStringTls --output text --region ${AWS::Region})
             cat >/opt/fdx/.env <<ENV
-            API_IMAGE=${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/${ApiRepository}:latest
-            WEB_IMAGE=${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/${WebRepository}:latest
-            ML_IMAGE=${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/${MlRepository}:latest
-            DATABASE_URL=postgresql+psycopg://fdx:$(echo "$DB_SECRET" | jq -r .password)@${Database.Endpoint.Address}:5432/fdx
+            API_IMAGE=$(jq -er .api_image /opt/fdx/release.json)
+            WEB_IMAGE=$(jq -er .web_image /opt/fdx/release.json)
+            ML_IMAGE=$(jq -er .ml_image /opt/fdx/release.json)
+            DATABASE_URL=postgresql+psycopg://fdx:$(echo "$DB_SECRET" | jq -r .password)@${Database.Endpoint.Address}:5432/fdx?sslmode=require
             REDIS_URL=rediss://${RedisReplicationGroup.PrimaryEndPoint.Address}:6379/0
             KAFKA_BOOTSTRAP_SERVERS=$KAFKA_BROKERS
             S3_BUCKET=${MediaBucket}
             AWS_REGION=${AWS::Region}
             JWT_SECRET=$(echo "$JWT_SECRET_VALUE" | jq -r .value)
             FRONTEND_URL=${DomainName}
+            TRUSTED_PROXY_CIDRS=${PublicSubnetA.CidrBlock},${PublicSubnetB.CidrBlock}
             FDX_SUPER_ADMIN_EMAIL=$(echo "$ADMIN_SECRET_VALUE" | jq -r .email)
             FDX_SUPER_ADMIN_PASSWORD=$(echo "$ADMIN_SECRET_VALUE" | jq -r .password)
             EMAIL_FROM=${EmailFrom}
@@ -312,24 +544,62 @@ Resources:
       MinSize: "1"
       MaxSize: "4"
       DesiredCapacity: "1"
+      HealthCheckType: ELB
+      HealthCheckGracePeriod: 600
       TargetGroupARNs: [!Ref TargetGroup]
-      LaunchTemplate: { LaunchTemplateId: !Ref LaunchTemplate, Version: !GetAtt LaunchTemplate.LatestVersionNumber }
-      Tags: [{ Key: Name, Value: fdx-application, PropagateAtLaunch: true }, { Key: Application, Value: FDX, PropagateAtLaunch: true }]
+      LaunchTemplate:
+        {
+          LaunchTemplateId: !Ref LaunchTemplate,
+          Version: !GetAtt LaunchTemplate.LatestVersionNumber,
+        }
+      Tags:
+        [
+          { Key: Name, Value: fdx-application, PropagateAtLaunch: true },
+          { Key: Application, Value: FDX, PropagateAtLaunch: true },
+        ]
   CpuScalingPolicy:
     Type: AWS::AutoScaling::ScalingPolicy
     Properties:
       AutoScalingGroupName: !Ref AutoScalingGroup
       PolicyType: TargetTrackingScaling
-      TargetTrackingConfiguration: { PredefinedMetricSpecification: { PredefinedMetricType: ASGAverageCPUUtilization }, TargetValue: 60 }
+      TargetTrackingConfiguration:
+        {
+          PredefinedMetricSpecification:
+            { PredefinedMetricType: ASGAverageCPUUtilization },
+          TargetValue: 60,
+        }
 
   RetentionLambdaRole:
     Type: AWS::IAM::Role
     Properties:
-      AssumeRolePolicyDocument: { Version: "2012-10-17", Statement: [{ Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: sts:AssumeRole }] }
-      ManagedPolicyArns: [arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole]
+      AssumeRolePolicyDocument:
+        {
+          Version: "2012-10-17",
+          Statement:
+            [
+              {
+                Effect: Allow,
+                Principal: { Service: lambda.amazonaws.com },
+                Action: sts:AssumeRole,
+              },
+            ],
+        }
+      ManagedPolicyArns:
+        [arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole]
       Policies:
         - PolicyName: TriggerRetention
-          PolicyDocument: { Version: "2012-10-17", Statement: [{ Effect: Allow, Action: [ec2:DescribeInstances, ssm:SendCommand], Resource: '*' }] }
+          PolicyDocument:
+            {
+              Version: "2012-10-17",
+              Statement:
+                [
+                  {
+                    Effect: Allow,
+                    Action: [ec2:DescribeInstances, ssm:SendCommand],
+                    Resource: "*",
+                  },
+                ],
+            }
   RetentionFunction:
     Type: AWS::Lambda::Function
     Properties:
@@ -351,10 +621,21 @@ Resources:
               return {"triggered": len(ids)}
   RetentionSchedule:
     Type: AWS::Events::Rule
-    Properties: { ScheduleExpression: rate(1 day), State: ENABLED, Targets: [{ Arn: !GetAtt RetentionFunction.Arn, Id: retention }] }
+    Properties:
+      {
+        ScheduleExpression: rate(1 day),
+        State: ENABLED,
+        Targets: [{ Arn: !GetAtt RetentionFunction.Arn, Id: retention }],
+      }
   RetentionPermission:
     Type: AWS::Lambda::Permission
-    Properties: { Action: lambda:InvokeFunction, FunctionName: !Ref RetentionFunction, Principal: events.amazonaws.com, SourceArn: !GetAtt RetentionSchedule.Arn }
+    Properties:
+      {
+        Action: lambda:InvokeFunction,
+        FunctionName: !Ref RetentionFunction,
+        Principal: events.amazonaws.com,
+        SourceArn: !GetAtt RetentionSchedule.Arn,
+      }
 
 Outputs:
   ApplicationUrl: { Value: !Ref DomainName }
@@ -365,5 +646,6 @@ Outputs:
   MlRepositoryUri: { Value: !GetAtt MlRepository.RepositoryUri }
   AutoScalingGroupName: { Value: !Ref AutoScalingGroup }
   DatabaseEndpoint: { Value: !GetAtt Database.Endpoint.Address }
-  RedisEndpoint: { Value: !GetAtt RedisReplicationGroup.PrimaryEndPoint.Address }
+  RedisEndpoint:
+    { Value: !GetAtt RedisReplicationGroup.PrimaryEndPoint.Address }
   KafkaClusterArn: { Value: !Ref KafkaCluster }

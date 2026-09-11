@@ -1,3 +1,4 @@
+import useAsyncAction from "../../hooks/useAsyncAction";
 import { useState } from "react";
 import Badge from "../../components/Badge";
 import Icon from "../../components/Icon";
@@ -14,6 +15,7 @@ const emptyForm = () => ({
 });
 
 export default function CollaboratorOrganizations() {
+  const action = useAsyncAction();
   const { organizations, addOrganization } = usePlatform();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(emptyForm);
@@ -21,10 +23,12 @@ export default function CollaboratorOrganizations() {
 
   async function submit(event) {
     event.preventDefault();
-    const created = await addOrganization(form);
-    setNotice(`${created.name} was created and is ready for events.`);
-    setForm(emptyForm());
-    setOpen(false);
+    await action.run(async () => {
+      const created = await addOrganization(form);
+      setNotice(`${created.name} was created and is ready for events.`);
+      setForm(emptyForm());
+      setOpen(false);
+    });
   }
 
   return (
@@ -85,28 +89,46 @@ export default function CollaboratorOrganizations() {
 
       <Modal
         open={open}
-        onClose={() => setOpen(false)}
+        busy={action.pending}
+        onClose={() => {
+          setOpen(false);
+          action.clearError();
+        }}
         title="Create organization"
         description="Default storage and retention policies are applied automatically."
         footer={
           <>
-            <button className="btn" onClick={() => setOpen(false)}>
+            <button
+              className="btn"
+              disabled={action.pending}
+              onClick={() => setOpen(false)}
+            >
               Cancel
             </button>
-            <button className="btn primary" form="collaborator-org-form">
+            <button
+              className="btn primary"
+              disabled={action.pending}
+              form="collaborator-org-form"
+            >
               Create organization
             </button>
           </>
         }
       >
+        {action.error ? (
+          <p className="notice error" role="alert">
+            {action.error}
+          </p>
+        ) : null}
         <form
           id="collaborator-org-form"
           className="form-grid"
           onSubmit={submit}
         >
           <div className="field full">
-            <label>Organization name</label>
+            <label htmlFor="organizations-field-1">Organization name</label>
             <input
+              id="organizations-field-1"
               required
               value={form.name}
               onChange={(event) =>
@@ -127,8 +149,9 @@ export default function CollaboratorOrganizations() {
             />
           </div>
           <div className="field">
-            <label>Contact name</label>
+            <label htmlFor="organizations-field-2">Contact name</label>
             <input
+              id="organizations-field-2"
               required
               value={form.contactName}
               onChange={(event) =>
@@ -137,8 +160,9 @@ export default function CollaboratorOrganizations() {
             />
           </div>
           <div className="field">
-            <label>Contact email</label>
+            <label htmlFor="organizations-field-3">Contact email</label>
             <input
+              id="organizations-field-3"
               required
               type="email"
               value={form.contactEmail}
@@ -148,8 +172,9 @@ export default function CollaboratorOrganizations() {
             />
           </div>
           <div className="field">
-            <label>Phone</label>
+            <label htmlFor="organizations-field-4">Phone</label>
             <input
+              id="organizations-field-4"
               value={form.phone}
               onChange={(event) =>
                 setForm({ ...form, phone: event.target.value })

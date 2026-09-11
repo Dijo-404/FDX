@@ -1,4 +1,8 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
+import { localDate, retentionExpiry } from "../../lib/eventDates";
+import { eventWorkflow } from "../../lib/eventWorkflow";
+import useAsyncAction from "../../hooks/useAsyncAction";
 import Badge from "../../components/Badge";
 import Icon from "../../components/Icon";
 import Modal from "../../components/Modal";
@@ -6,7 +10,7 @@ import { usePlatform } from "../../context/PlatformContext";
 import { useAuth } from "../../context/AuthContext";
 import "./Events.css";
 
-const isoDate = (value) => value.toISOString().slice(0, 10);
+const isoDate = localDate;
 const eventDefaults = () => {
   const eventDate = new Date();
   const expiry = new Date(eventDate);
@@ -24,13 +28,16 @@ const eventDefaults = () => {
 export default function Events() {
   const { events, addEvent } = usePlatform();
   const { user } = useAuth();
+  const action = useAsyncAction();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(eventDefaults);
   async function submit(event) {
     event.preventDefault();
-    await addEvent(form);
-    setOpen(false);
-    setForm(eventDefaults());
+    await action.run(async () => {
+      await addEvent(form);
+      setOpen(false);
+      setForm(eventDefaults());
+    });
   }
 
   return (
@@ -56,7 +63,7 @@ export default function Events() {
           "Participants",
           "Event photos",
           "Face processing",
-          "Private galleries",
+          "Approve & deliver",
         ].map((step, index) => (
           <div key={step}>
             <span>{index + 1}</span>
@@ -67,14 +74,8 @@ export default function Events() {
       </div>
       <div className="events-grid">
         {events.map((event) => {
-          const progress =
-            event.status === "delivered"
-              ? 100
-              : event.status === "ready"
-                ? 92
-                : event.status === "processing"
-                  ? 46
-                  : 6;
+          const workflow = eventWorkflow(event);
+          const progress = workflow.percent;
           return (
             <article className="card event-card modern" key={event.id}>
               <div className="event-card-head">
@@ -88,7 +89,7 @@ export default function Events() {
                     })}
                   </span>
                 </div>
-                <Badge status={event.status} />
+                <Badge status={workflow.state}>{workflow.label}</Badge>
               </div>
               <div>
                 <h3>{event.name}</h3>
@@ -96,7 +97,9 @@ export default function Events() {
               </div>
               <div className="event-progress">
                 <div>
-                  <span>Workflow progress</span>
+                  <span>
+                    {workflow.completed} / {workflow.total} photos processed
+                  </span>
                   <strong>{progress}%</strong>
                 </div>
                 <div className="progress-track">
@@ -121,37 +124,66 @@ export default function Events() {
               </div>
               <footer>
                 <span>Expires {event.expiresAt}</span>
-                <a
+                <Link
                   className="btn ghost small"
-                  href={`/organization/events/${event.id}`}
+                  to={`/organization/events/${event.id}`}
                 >
                   Open event <Icon name="arrow" size={14} />
-                </a>
+                </Link>
               </footer>
             </article>
           );
         })}
+        {!events.length ? (
+          <div className="card page-state">
+            <strong>No events yet</strong>
+            <p>Create an event to organize photos and participant galleries.</p>
+            {user?.role === "org_admin" ? (
+              <button className="btn primary" onClick={() => setOpen(true)}>
+                Create your first event
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
       <Modal
         open={open}
-        onClose={() => setOpen(false)}
+        busy={action.pending}
+        onClose={() => {
+          setOpen(false);
+          action.clearError();
+        }}
         title="Create event"
-        description="An event ID and isolated storage path will be created automatically."
+        description="Create your event, then add participants and upload photos. Gallery emails wait for your approval by default."
         footer={
           <>
-            <button className="btn" onClick={() => setOpen(false)}>
+            <button
+              className="btn"
+              disabled={action.pending}
+              onClick={() => setOpen(false)}
+            >
               Cancel
             </button>
-            <button className="btn primary" form="event-form">
+            <button
+              className="btn primary"
+              disabled={action.pending}
+              form="event-form"
+            >
               Create event
             </button>
           </>
         }
       >
+        {action.error ? (
+          <p className="notice error" role="alert">
+            {action.error}
+          </p>
+        ) : null}
         <form id="event-form" className="form-grid" onSubmit={submit}>
           <div className="field full">
-            <label>Event name</label>
+            <label htmlFor="events-field-1">Event name</label>
             <input
+              id="events-field-1"
               required
               value={form.name}
               onChange={(event) =>
@@ -161,8 +193,9 @@ export default function Events() {
             />
           </div>
           <div className="field full">
-            <label>Description</label>
+            <label htmlFor="events-field-2">Description</label>
             <textarea
+              id="events-field-2"
               rows="3"
               value={form.description}
               onChange={(event) =>
@@ -171,19 +204,28 @@ export default function Events() {
             />
           </div>
           <div className="field">
-            <label>Date</label>
+            <label htmlFor="events-field-3">Date</label>
             <input
+              id="events-field-3"
               type="date"
               required
               value={form.date}
               onChange={(event) =>
-                setForm({ ...form, date: event.target.value })
+                setForm({
+                  ...form,
+                  date: event.target.value,
+                  expiresAt: retentionExpiry(
+                    event.target.value,
+                    form.retentionDays,
+                  ),
+                })
               }
             />
           </div>
           <div className="field">
-            <label>Location</label>
+            <label htmlFor="events-field-4">Location</label>
             <input
+              id="events-field-4"
               required
               value={form.location}
               onChange={(event) =>
@@ -192,22 +234,32 @@ export default function Events() {
             />
           </div>
           <div className="field">
-            <label>Retention period (days)</label>
+            <label htmlFor="events-field-5">Retention period (days)</label>
             <input
+              id="events-field-5"
               type="number"
               min="1"
               max="3650"
               required
               value={form.retentionDays}
               onChange={(event) =>
-                setForm({ ...form, retentionDays: Number(event.target.value) })
+                setForm({
+                  ...form,
+                  retentionDays: Number(event.target.value),
+                  expiresAt: retentionExpiry(
+                    form.date,
+                    Number(event.target.value),
+                  ),
+                })
               }
             />
           </div>
           <div className="field">
-            <label>Data expiry</label>
+            <label htmlFor="events-field-6">Data expiry</label>
             <input
+              id="events-field-6"
               type="date"
+              min={form.date}
               value={form.expiresAt}
               onChange={(event) =>
                 setForm({ ...form, expiresAt: event.target.value })

@@ -3,6 +3,9 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
+import threading
+import time
+from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
 
 import jwt
@@ -17,20 +20,24 @@ from sqlalchemy.orm import Session
 
 from .config import settings
 from .database import get_db
-from .models import RefreshSession, User, UserRole, utcnow
+from .models import Event, RefreshSession, User, UserRole, utcnow
 
 bearer = HTTPBearer(auto_error=False)
 password_hasher = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=4)
+MAX_PASSWORD_LENGTH = 1024
+_rate_limit_lock = threading.Lock()
+_rate_limit_fallback: OrderedDict[str, tuple[int, float]] = OrderedDict()
+_MAX_FALLBACK_KEYS = 10_000
 
 
 def hash_password(password: str) -> str:
-    if len(password) < 10:
-        raise ValueError("Password must contain at least 10 characters")
+    if not 10 <= len(password) <= MAX_PASSWORD_LENGTH:
+        raise ValueError("Password must contain between 10 and 1024 characters")
     return password_hasher.hash(password)
 
 
 def verify_password(password: str, encoded: str | None) -> bool:
-    if not encoded:
+    if not encoded or len(password) > MAX_PASSWORD_LENGTH:
         return False
     if encoded.startswith("$argon2id$"):
         try:
@@ -105,6 +112,8 @@ def rotate_refresh_session(db: Session, raw_token: str, request: Request) -> tup
     user = db.get(User, session.user_id)
     if not user or user.status != "active":
         raise HTTPException(status_code=401, detail="Account is not active")
+    if not organization_access_active(user.organization):
+        raise HTTPException(status_code=401, detail="Organization access is suspended or expired")
     session.revoked_at = now
     session.last_used_at = now
     next_token, next_session = create_refresh_session(db, user, request)
@@ -138,6 +147,7 @@ def current_user(
             algorithms=["HS256"],
             issuer=settings.jwt_issuer,
             audience=settings.jwt_audience,
+            options={"require": ["sub", "iat", "exp", "iss", "aud"]},
         )
     except jwt.PyJWTError as exc:
         raise HTTPException(
@@ -147,15 +157,32 @@ def current_user(
     user = db.get(User, payload.get("sub"))
     if not user or user.status != "active":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account is not active")
+    if not organization_access_active(user.organization):
+        raise HTTPException(status_code=403, detail="Organization access is suspended or expired")
     session_id = payload.get("session_id")
     if session_id:
         session = db.get(RefreshSession, session_id)
-        if not session or session.revoked_at or session.expires_at <= utcnow():
+        if not session or session.user_id != user.id or session.revoked_at or session.expires_at <= utcnow():
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Session has been revoked",
             )
     return user
+
+
+def organization_access_active(organization) -> bool:
+    return organization is None or (
+        organization.status == "active" and (not organization.expires_at or organization.expires_at >= date.today())
+    )
+
+
+def event_public_access_active(event: Event) -> bool:
+    """Revoke public links immediately when their tenant or retained event closes."""
+    return (
+        event.status.upper() not in {"DELETION_PENDING", "DELETED", "EXPIRED", "ARCHIVED"}
+        and event.expires_at >= date.today()
+        and organization_access_active(event.organization)
+    )
 
 
 def require_super_admin(user: User = Depends(current_user)) -> User:
@@ -212,21 +239,48 @@ def require_org_member(user: User = Depends(current_user)) -> User:
     return user
 
 
-def check_login_rate_limit(request: Request, email: str) -> None:
-    key = f"fdx:login:{request.client.host if request.client else 'unknown'}:{email.lower()}"
+def _check_rate_limit(key: str, limit: int, window_seconds: int) -> None:
+    allowed = True
     try:
-        redis = Redis.from_url(settings.redis_url, decode_responses=True, socket_connect_timeout=1)
-        attempts = redis.incr(key)
-        if attempts == 1:
-            redis.expire(key, 60)
-        if attempts > 10:
-            raise HTTPException(
-                status_code=429,
-                detail="Too many login attempts. Try again in one minute.",
+        with Redis.from_url(
+            settings.redis_url, decode_responses=True, socket_connect_timeout=1, socket_timeout=1
+        ) as redis:
+            # Increment and expiry must be atomic, including if a worker exits.
+            attempts = redis.eval(
+                "local n = redis.call('INCR', KEYS[1]); "
+                "if n == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]); end; return n",
+                1,
+                key,
+                window_seconds,
             )
+            allowed = attempts <= limit
     except RedisError:
-        # Database auth remains available during a cache outage; health exposes the failure.
-        return
+        # Keep a bounded per-process fallback during cache outages. The shared
+        # Redis counter remains authoritative when multiple workers are healthy.
+        now = time.monotonic()
+        with _rate_limit_lock:
+            for expired_key in [k for k, (_, expires) in _rate_limit_fallback.items() if expires <= now]:
+                del _rate_limit_fallback[expired_key]
+            previous = _rate_limit_fallback.get(key)
+            if previous is None and len(_rate_limit_fallback) >= _MAX_FALLBACK_KEYS:
+                allowed = False
+            else:
+                attempts, expires = previous or (0, now + window_seconds)
+                _rate_limit_fallback[key] = (attempts + 1, expires)
+                allowed = attempts < limit
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many requests. Try again later.",
+            headers={"Retry-After": str(window_seconds)},
+        )
+
+
+def check_login_rate_limit(request: Request, email: str) -> None:
+    client = request.client.host if request.client else "unknown"
+    identity_hash = hashlib.sha256(email.strip().lower().encode()).hexdigest()[:20]
+    _check_rate_limit(f"fdx:login:client:{client}", 50, 60)
+    _check_rate_limit(f"fdx:login:account:{identity_hash}", 10, 60)
 
 
 def check_public_rate_limit(request: Request, scope: str, identity: str, limit: int, window_seconds: int = 60) -> None:
@@ -234,21 +288,8 @@ def check_public_rate_limit(request: Request, scope: str, identity: str, limit: 
     client = request.client.host if request.client else "unknown"
     identity_hash = hashlib.sha256(identity.encode()).hexdigest()[:20]
     key = f"fdx:rate:{scope}:{client}:{identity_hash}"
-    try:
-        redis = Redis.from_url(settings.redis_url, decode_responses=True, socket_connect_timeout=1)
-        attempts = redis.incr(key)
-        if attempts == 1:
-            redis.expire(key, window_seconds)
-        if attempts > limit:
-            raise HTTPException(
-                status_code=429,
-                detail="Too many requests. Try again later.",
-                headers={"Retry-After": str(window_seconds)},
-            )
-    except RedisError:
-        # Public links remain backed by high-entropy, expiring, hashed tokens. NGINX
-        # provides the coarse fallback when Redis is temporarily unavailable.
-        return
+    _check_rate_limit(f"fdx:rate:{scope}:client:{client}", max(60, limit * 10), window_seconds)
+    _check_rate_limit(key, limit, window_seconds)
 
 
 def find_user_by_email(db: Session, email: str) -> User | None:

@@ -1,10 +1,16 @@
+import PageState from "./PageState";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 
 export default function ProtectedRoute({ role, roles, children }) {
   const { user, isAuthenticated, loading } = useAuth();
 
-  if (loading) return null;
+  if (loading)
+    return (
+      <div className="public-shell">
+        <PageState loading />
+      </div>
+    );
 
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;

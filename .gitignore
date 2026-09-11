@@ -5,9 +5,14 @@
 .env.production
 .vaultx/
 data/
+backups/
 webapp/node_modules/
 webapp/dist/
 .ruff_cache/
+.pytest_cache/
+.coverage
+coverage/
+e2e-artifacts/
 __pycache__/
 *.py[cod]
 *.log

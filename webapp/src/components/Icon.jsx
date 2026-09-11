@@ -1,6 +1,5 @@
 const PATHS = {
   dashboard: "M4 4h6v7H4V4Zm10 0h6v4h-6V4ZM4 14h6v6H4v-6Zm10-3h6v9h-6v-9Z",
-  colleges: "M3 21h18M5 21V9l7-5 7 5v12M9 21v-6h6v6",
   users:
     "M16 14a4 4 0 1 0-8 0M6 21a6 6 0 0 1 12 0M12 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",
   logs: "M8 5h13M8 12h13M8 19h13M3 5h.01M3 12h.01M3 19h.01",
@@ -26,7 +25,6 @@ const PATHS = {
   plus: "M12 5v14M5 12h14",
   close: "M6 6l12 12M18 6 6 18",
   menu: "M4 7h16M4 12h16M4 17h16",
-  bell: "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4",
   check: "m5 12 4 4L19 6",
   mail: "M3 6l9 7 9-7M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z",
   arrow: "M5 12h14m-6-6 6 6-6 6",

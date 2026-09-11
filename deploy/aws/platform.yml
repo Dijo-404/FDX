@@ -507,10 +507,10 @@ Resources:
             RELEASE_DETECTOR_KEY=$(jq -er .detector_key /opt/fdx/release.json)
             RELEASE_EMBEDDER_KEY=$(jq -er .embedder_key /opt/fdx/release.json)
             aws s3 cp "s3://${MediaBucket}/$RELEASE_COMPOSE_KEY" /opt/fdx/compose.cloud.yml --region ${AWS::Region}
-            aws s3 cp "s3://${MediaBucket}/$RELEASE_DETECTOR_KEY" /opt/fdx/face-processing/models/detection/retinaface-r50.onnx --region ${AWS::Region}
-            aws s3 cp "s3://${MediaBucket}/$RELEASE_EMBEDDER_KEY" /opt/fdx/face-processing/models/recognition/adaface-ir101-ms1mv2.onnx --region ${AWS::Region}
+            aws s3 cp "s3://${MediaBucket}/$RELEASE_DETECTOR_KEY" /opt/fdx/face-processing/models/detection/retinaface.onnx --region ${AWS::Region}
+            aws s3 cp "s3://${MediaBucket}/$RELEASE_EMBEDDER_KEY" /opt/fdx/face-processing/models/recognition/adaface.onnx --region ${AWS::Region}
             chmod 0755 /opt/fdx/face-processing/models /opt/fdx/face-processing/models/detection /opt/fdx/face-processing/models/recognition
-            chmod 0444 /opt/fdx/face-processing/models/detection/retinaface-r50.onnx /opt/fdx/face-processing/models/recognition/adaface-ir101-ms1mv2.onnx
+            chmod 0444 /opt/fdx/face-processing/models/detection/retinaface.onnx /opt/fdx/face-processing/models/recognition/adaface.onnx
             DB_SECRET=$(aws secretsmanager get-secret-value --secret-id ${DatabaseSecret} --query SecretString --output text --region ${AWS::Region})
             JWT_SECRET_VALUE=$(aws secretsmanager get-secret-value --secret-id ${JwtSecret} --query SecretString --output text --region ${AWS::Region})
             ADMIN_SECRET_VALUE=$(aws secretsmanager get-secret-value --secret-id ${AdminSecret} --query SecretString --output text --region ${AWS::Region})

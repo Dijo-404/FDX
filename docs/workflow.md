@@ -10,13 +10,13 @@ FDX has one login system. There are not separate Admin Login and College Login s
 
 ```mermaid
 flowchart TD
-    FDX[FDX] --> Login[Single Login]
-    Login --> Auth[Authentication]
-    Auth --> JWT[JWT / Session Issued]
-    JWT --> Role{Resolve Role}
-    Role -->|super_admin| Admin[FDX Management<br/>/admin]
-    Role -->|org_admin| Org[College / Company Management<br/>/organization]
-    Role -->|staff| Staff[Restricted Organization Workspace<br/>/organization]
+    FDX["FDX"] --> Login["Single Login"]
+    Login --> Auth["Authentication"]
+    Auth --> JWT["JWT / Session Issued"]
+    JWT --> Role{"Resolve Role"}
+    Role -->|super_admin| Admin["FDX management /admin"]
+    Role -->|org_admin| Org["Organization management /organization"]
+    Role -->|staff| Staff["Staff workspace /organization"]
 ```
 
 The frontend already follows this model through role-protected routes. The canonical routing rule is:
@@ -34,11 +34,11 @@ The Super Admin manages FDX itself rather than individual events.
 
 ```mermaid
 flowchart LR
-    Login[FDX Login] --> Credentials[Email + Password]
-    Credentials --> Backend[Backend Authentication]
-    Backend --> JWT[JWT Issued]
-    JWT --> Role[role = super_admin]
-    Role --> Dashboard[Admin Dashboard]
+    Login["FDX Login"] --> Credentials["Email + Password"]
+    Credentials --> Backend["Backend Authentication"]
+    Backend --> JWT["JWT Issued"]
+    JWT --> Role["role = super_admin"]
+    Role --> Dashboard["Admin Dashboard"]
 ```
 
 The Admin Dashboard should expose:
@@ -81,11 +81,11 @@ The organization record contains at least:
 
 ```mermaid
 flowchart TD
-    Admin[Super Admin] --> Organizations[Organizations]
-    Organizations --> Create[Create Organization]
-    Create --> Details[Enter name, type, contacts,<br/>storage quota, retention, expiry]
-    Details --> Save[Create]
-    Save --> Active[Organization Becomes Active]
+    Admin["Super Admin"] --> Organizations["Organizations"]
+    Organizations --> Create["Create Organization"]
+    Create --> Details["Enter organization details and limits"]
+    Details --> Save["Create"]
+    Save --> Active["Organization Becomes Active"]
 ```
 
 ## 4. Organization user creation
@@ -94,12 +94,12 @@ After creating an organization, the Super Admin creates its administrator:
 
 ```mermaid
 flowchart TD
-    Admin[Super Admin] --> Org[Organization]
-    Org --> Create[Create Organization Admin]
-    Create --> Details[Name + Email + Organization + Role]
-    Details --> Account[Account Created]
-    Account --> Invite[Invite Email Sent]
-    Invite --> Password[User Sets Password]
+    Admin["Super Admin"] --> Org["Organization"]
+    Org --> Create["Create Organization Admin"]
+    Create --> Details["Name + Email + Organization + Role"]
+    Details --> Account["Account Created"]
+    Account --> Invite["Invite Email Sent"]
+    Invite --> Password["User Sets Password"]
 ```
 
 Example organization membership:
@@ -137,14 +137,14 @@ A scheduled backend job enforces event-data expiry:
 
 ```mermaid
 flowchart TD
-    Schedule[Scheduled Retention Job] --> Data[Load Event Data]
-    Data --> Expired{expiry_date reached?}
-    Expired -->|No| Keep[Keep Data]
-    Expired -->|Yes| Mark[Mark Event Expired]
-    Mark --> Originals[Remove Event Photos]
-    Originals --> Derived[Remove Thumbnails and Derived Face Data]
-    Derived --> Usage[Update Storage Usage]
-    Usage --> Audit[Write Audit Log]
+    Schedule["Scheduled Retention Job"] --> Data["Load Event Data"]
+    Data --> Expired{"expiry_date reached?"}
+    Expired -->|No| Keep["Keep Data"]
+    Expired -->|Yes| Mark["Mark Event Expired"]
+    Mark --> Originals["Remove Event Photos"]
+    Originals --> Derived["Remove Thumbnails and Derived Face Data"]
+    Derived --> Usage["Update Storage Usage"]
+    Usage --> Audit["Write Audit Log"]
 ```
 
 ## 6. College / Company workflow and tenant isolation
@@ -189,12 +189,12 @@ Event creation begins the main FDX business workflow.
 
 ```mermaid
 flowchart TD
-    Admin[Organization Admin] --> Events[Events]
-    Events --> Create[Create Event]
-    Create --> Details[Name + Description + Date<br/>Location + Retention Period]
-    Details --> Save[Create]
-    Save --> ID[Event ID Generated]
-    ID --> Preparing[Status = Preparing]
+    Admin["Organization Admin"] --> Events["Events"]
+    Events --> Create["Create Event"]
+    Create --> Details["Enter event details and retention"]
+    Details --> Save["Create"]
+    Save --> ID["Event ID Generated"]
+    ID --> Preparing["Status = Preparing"]
 ```
 
 Example event:
@@ -219,11 +219,11 @@ Alex,alex@example.com
 
 ```mermaid
 flowchart LR
-    Event[Event] --> Upload[Upload Participants]
-    Upload --> File[CSV / XLS / XLSX / XLSM]
-    File --> Validate[Backend Validation]
-    Validate --> Duplicates[Check Duplicates]
-    Duplicates --> Store[Store Participants]
+    Event["Event"] --> Upload["Upload Participants"]
+    Upload --> File["CSV / XLS / XLSX / XLSM"]
+    File --> Validate["Backend Validation"]
+    Validate --> Duplicates["Check Duplicates"]
+    Duplicates --> Store["Store Participants"]
 ```
 
 Each participant record contains approximately:
@@ -244,9 +244,9 @@ After participants are imported, FDX creates an individual secure enrollment lin
 
 ```mermaid
 flowchart LR
-    Participant[Participant] --> Token[Generate Secure Enrollment Token]
-    Token --> URL[Generate Unique URL]
-    URL --> Email[Send Enrollment Email]
+    Participant["Participant"] --> Token["Generate Secure Enrollment Token"]
+    Token --> URL["Generate Unique URL"]
+    URL --> Email["Send Enrollment Email"]
 ```
 
 Example link:
@@ -267,18 +267,18 @@ The participant does not need an FDX account. The secure enrollment token author
 
 ```mermaid
 flowchart TD
-    Email[Enrollment Email] --> Link[Secure Link]
-    Link --> Page[Participant Verification Page]
-    Page --> Camera[Camera Permission]
-    Camera --> Selfie[Take Selfie]
-    Selfie --> Confirm[Confirm Photo]
-    Confirm --> Consent[Record Consent]
-    Consent --> Submit[Submit]
-    Submit --> Detect[RetinaFace Detection]
-    Detect --> Align[Face Alignment]
-    Align --> Embed[AdaFace Embedding]
-    Embed --> Vector[512-dimensional Embedding]
-    Vector --> Store[Store Securely]
+    Email["Enrollment Email"] --> Link["Secure Link"]
+    Link --> Page["Participant Verification Page"]
+    Page --> Camera["Camera Permission"]
+    Camera --> Selfie["Take Selfie"]
+    Selfie --> Confirm["Confirm Photo"]
+    Confirm --> Consent["Record Consent"]
+    Consent --> Submit["Submit"]
+    Submit --> Detect["RetinaFace Detection"]
+    Detect --> Align["Face Alignment"]
+    Align --> Embed["AdaFace Embedding"]
+    Embed --> Vector["512-dimensional Embedding"]
+    Vector --> Store["Store Securely"]
 ```
 
 The current implementation uses RetinaFace R50 for detection and AdaFace IR101 for identity matching through ONNX Runtime. This workflow builds on that recognition pipeline rather than replacing it.
@@ -300,12 +300,12 @@ DevFest2026/
 
 ```mermaid
 flowchart LR
-    Admin[Organization Admin] --> Event[Event]
-    Event --> Upload[Upload Event Photos]
-    Upload --> Input[Files / Folder / ZIP / Batch]
-    Input --> Service[Upload Service]
-    Service --> Storage[Private Object Storage]
-    Service --> Metadata[Database Metadata]
+    Admin["Organization Admin"] --> Event["Event"]
+    Event --> Upload["Upload Event Photos"]
+    Upload --> Input["Files / Folder / ZIP / Batch"]
+    Input --> Service["Upload Service"]
+    Service --> Storage["Private Object Storage"]
+    Service --> Metadata["Database Metadata"]
 ```
 
 The database stores metadata such as `event_id`, `photo_id`, `storage_key`, `upload_time`, and `processing_status`. Image objects normally live in object storage:
@@ -327,19 +327,19 @@ When upload completes, FDX creates asynchronous processing jobs. Kafka is the pr
 
 ```mermaid
 flowchart TD
-    Upload[Upload Complete] --> Jobs[Create Processing Jobs]
-    Jobs --> Kafka[Kafka / Queue]
-    Kafka --> Worker[ML Worker]
-    Worker --> Photo[Load Photo]
-    Photo --> Retina[RetinaFace]
-    Retina --> Faces[Detect Faces]
-    Faces --> Align[Crop + Align]
-    Align --> Ada[AdaFace]
-    Ada --> Embeddings[Generate Face Embeddings]
-    Embeddings --> Persist[Store detections and event-scoped unique face IDs]
-    Persist --> Link[Link unique faces to their photos]
-    Link --> Compare[Compare with Persisted Participant Embeddings]
-    Compare --> Score[Similarity Score]
+    Upload["Upload Complete"] --> Jobs["Create Processing Jobs"]
+    Jobs --> Kafka["Kafka / Queue"]
+    Kafka --> Worker["ML Worker"]
+    Worker --> Photo["Load Photo"]
+    Photo --> Retina["RetinaFace"]
+    Retina --> Faces["Detect Faces"]
+    Faces --> Align["Crop + Align"]
+    Align --> Ada["AdaFace"]
+    Ada --> Embeddings["Generate Face Embeddings"]
+    Embeddings --> Persist["Store detections and event-scoped unique face IDs"]
+    Persist --> Link["Link unique faces to their photos"]
+    Link --> Compare["Compare with Persisted Participant Embeddings"]
+    Compare --> Score["Similarity Score"]
 ```
 
 Each successfully processed photo retains its face embeddings, bounding boxes, landmarks, quality measurements, and detector/embedder versions in PostgreSQL. Compatible appearances are grouped under an event-scoped UUID in `unique_faces`; `unique_face_photos` records every photo containing that cluster. New selfies use this persisted index without rerunning detection or recognition on processed event photos. Explicit photo reprocessing remains available for retries or model changes.
@@ -350,13 +350,13 @@ Participant enrollment embeddings are compared with stored face embeddings in th
 
 ```mermaid
 flowchart TD
-    Selfie[Participant Selfie] --> ParticipantEmbedding[Participant Embedding]
-    Database[(Persisted Event Face Index)] --> FaceEmbeddings[Compatible Stored Face Embeddings]
-    ParticipantEmbedding --> Compare[Cosine Similarity Comparison]
+    Selfie["Participant Selfie"] --> ParticipantEmbedding["Participant Embedding"]
+    Database[("Persisted Event Face Index")] --> FaceEmbeddings["Compatible Stored Face Embeddings"]
+    ParticipantEmbedding --> Compare["Cosine Similarity Comparison"]
     FaceEmbeddings --> Compare
-    Compare --> Decision{Meets confidence policy?}
-    Decision -->|Match| Assign[Assign Photo to Participant]
-    Decision -->|No match| Unknown[Unknown Face]
+    Compare --> Decision{"Meets confidence policy?"}
+    Decision -->|Match| Assign["Assign Photo to Participant"]
+    Decision -->|No match| Unknown["Unknown Face"]
 ```
 
 The output can associate many photos with one participant:
@@ -382,9 +382,9 @@ Only matches that meet the configured similarity threshold, face-quality rules, 
 
 ```mermaid
 flowchart LR
-    Score[Similarity Score] --> Policy{Threshold, quality and runner-up checks pass?}
-    Policy -->|Yes| Auto[Automatically Match]
-    Policy -->|No| Unknown[Unmatched or Rejected]
+    Score["Similarity Score"] --> Policy{"Threshold, quality and runner-up checks pass?"}
+    Policy -->|Yes| Auto["Automatically Match"]
+    Policy -->|No| Unknown["Unmatched or Rejected"]
 ```
 
 The defaults require cosine similarity of at least 0.86 and a runner-up margin of 0.10; low-resolution faces add 0.05 to the similarity requirement. Similarity thresholds must be calibrated with actual camera and event data. Similarity scores are not identity probabilities. Clustering thresholds group appearances; individual detections still pass the gallery admission rules.
@@ -408,11 +408,11 @@ The event advances through:
 
 ```mermaid
 flowchart LR
-    Uploaded --> Processing --> Matching --> Complete{All uploads and photos complete?}
-    Complete -->|Yes| Policy{Automatic sending enabled?}
-    Policy -->|No| Approval[Organization admin approval]
-    Policy -->|Yes| Queued[Gallery emails queued]
-    Approval --> Queued --> Sent[Gallery emails sent]
+    Uploaded --> Processing --> Matching --> Complete{"All uploads and photos complete?"}
+    Complete -->|Yes| Policy{"Automatic sending enabled?"}
+    Policy -->|No| Approval["Organization admin approval"]
+    Policy -->|Yes| Queued["Gallery emails queued"]
+    Approval --> Queued --> Sent["Gallery emails sent"]
 ```
 
 Event-level results may be represented across dashboard pages, but together they must expose the complete event state and the metrics above.
@@ -423,12 +423,12 @@ After a participant submits a selfie, FDX shows eligible matches directly on the
 
 ```mermaid
 flowchart TD
-    Participant[Participant] --> Found[Matched Photos Found]
-    Found --> Gallery[Render Inline Private Gallery]
-    Gallery --> Open[Reopen Enrollment Link Before Expiry]
-    Open --> Secure[Secure FDX Results]
-    Secure --> Selected[Download Selected]
-    Secure --> All[Download All]
+    Participant["Participant"] --> Found["Matched Photos Found"]
+    Found --> Gallery["Render Inline Private Gallery"]
+    Gallery --> Open["Reopen Enrollment Link Before Expiry"]
+    Open --> Secure["Secure FDX Results"]
+    Secure --> Selected["Download Selected"]
+    Secure --> All["Download All"]
 ```
 
 The participant sees a private grid of matched photographs on the same page, with per-photo download actions.
@@ -480,60 +480,60 @@ The system is easiest to understand as horizontal layers instead of placing Redi
 
 ```mermaid
 flowchart TB
-    subgraph Identity[Authentication and Authorization]
-        Login[Single Login] --> Session[JWT / Session]
-        Session --> Resolver{Role Resolver}
-        Resolver --> SA[Super Admin]
-        Resolver --> OA[Organization Admin]
-        Resolver --> ST[Restricted Staff]
+    subgraph Identity["Authentication and Authorization"]
+        Login["Single Login"] --> Session["JWT / Session"]
+        Session --> Resolver{"Role Resolver"}
+        Resolver --> SA["Super Admin"]
+        Resolver --> OA["Organization Admin"]
+        Resolver --> ST["Restricted Staff"]
     end
 
-    subgraph Frontends[React + Vite Frontends]
-        AdminUI[Admin<br/>Dashboard · Organizations · Users<br/>Storage · Retention · System Logs]
-        OrgUI[Organization<br/>Dashboard · Events · Participants<br/>Uploads · Processing · Matches<br/>Deliveries · Logs · Settings]
-        PublicUI[Token-scoped Participant<br/>Enrollment · Private Gallery]
+    subgraph Frontends["React + Vite Frontends"]
+        AdminUI["Admin dashboard"]
+        OrgUI["Organization dashboard"]
+        PublicUI["Participant enrollment and gallery"]
     end
 
     SA --> AdminUI
     OA --> OrgUI
     ST --> OrgUI
-    SecureToken[Enrollment / Gallery Token] --> PublicUI
+    SecureToken["Enrollment / Gallery Token"] --> PublicUI
 
     AdminUI --> Nginx
     OrgUI --> Nginx
     PublicUI --> Nginx
 
-    subgraph Edge[Edge and Routing]
-        Nginx[NGINX Reverse Proxy<br/>Routing · Upload Limits · Rate Limiting]
+    subgraph Edge["Edge and Routing"]
+        Nginx["NGINX reverse proxy"]
     end
 
     Nginx --> API
 
-    subgraph Application[FastAPI Application]
-        API[Auth · Organizations · Users · Events<br/>Participants · Uploads · Galleries<br/>Notifications · Retention · Audit Logs]
-        Worker[Background Worker]
+    subgraph Application["FastAPI Application"]
+        API["FastAPI routes and authorization"]
+        Worker["Background Worker"]
     end
 
-    API --> Postgres[(PostgreSQL<br/>Source of Truth)]
-    API --> Redis[(Redis<br/>Rate Limits + Health Cache)]
-    API --> Kafka[(Kafka<br/>Processing Jobs)]
+    API --> Postgres[("PostgreSQL source of truth")]
+    API --> Redis[("Redis rate limits and health cache")]
+    API --> Kafka[("Kafka processing jobs")]
     Kafka --> Worker
 
-    subgraph FaceProcessing[Face Processing]
-        Worker --> Detect[RetinaFace Detection]
-        Detect --> Align[Crop + Align]
-        Align --> Recognize[AdaFace Embedding]
-        Recognize --> Match[Confidence-scored Matching]
+    subgraph FaceProcessing["Face Processing"]
+        Worker --> Detect["RetinaFace Detection"]
+        Detect --> Align["Crop + Align"]
+        Align --> Recognize["AdaFace Embedding"]
+        Recognize --> Match["Confidence-scored Matching"]
     end
 
-    API --> Storage[(Private S3 / Object Storage<br/>Originals + Thumbnails)]
+    API --> Storage[("Private media storage")]
     Worker --> Storage
-    API --> Mail[Resend / AWS SES<br/>Enrollment + Result Email]
-    API --> Retention[Scheduled Retention<br/>Expiry + Cleanup Jobs]
+    API --> Mail["Resend / AWS SES"]
+    API --> Retention["Retention and cleanup"]
 
-    subgraph Runtime[Runtime and Deployment]
-        Docker[Docker Containers]
-        AWS[AWS<br/>ALB · EC2 · RDS · ElastiCache<br/>MSK · S3/Glacier · SES · Lambda · IAM]
+    subgraph Runtime["Runtime and Deployment"]
+        Docker["Docker Containers"]
+        AWS["AWS infrastructure"]
         Docker --> AWS
     end
 ```

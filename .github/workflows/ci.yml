@@ -61,7 +61,7 @@ jobs:
       - run: pip install -r backend/requirements-dev.txt
       - run: ruff check .
       - run: ruff format --check .
-      - run: python -m compileall -q backend tools face-processing/service/tests
+      - run: python -m compileall -q backend tools face-processing/service
       - run: alembic -c backend/alembic.ini upgrade head
       - run: alembic -c backend/alembic.ini check
       - run: pytest -q backend/tests
@@ -88,7 +88,7 @@ jobs:
       - run: python -m unittest discover -s deploy/aws/tests
       - run: sudo apt-get update && sudo apt-get install -y shellcheck
       - run: git ls-files -z -- '*.sh' | xargs -0 shellcheck
-      - run: bash -n run-platform.sh stop-platform.sh
+      - run: bash -n start.sh stop.sh
       - run: sh -n deploy/aws/publish.sh tools/verify_models.sh backend/entrypoint.sh
 
   images:

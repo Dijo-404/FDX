@@ -4,7 +4,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     FDX_DEVICE=cuda \
-    ML_WARMUP_ON_IMPORT=1
+    ML_WARMUP_ON_IMPORT=1 \
+    MODELS_ROOT=/app/models
 
 WORKDIR /app
 RUN sed -i 's|http://archive.ubuntu.com|https://archive.ubuntu.com|g; s|http://security.ubuntu.com|https://security.ubuntu.com|g' /etc/apt/sources.list.d/ubuntu.sources \
@@ -14,8 +15,8 @@ RUN sed -i 's|http://archive.ubuntu.com|https://archive.ubuntu.com|g; s|http://s
 COPY face-processing/service/requirements.txt /app/requirements.txt
 COPY face-processing/service/requirements-gpu.txt /app/requirements-gpu.txt
 RUN python3 -m pip install --break-system-packages --no-cache-dir -r /app/requirements-gpu.txt
-COPY tools/native_accurate_backend.py /app/tools/native_accurate_backend.py
-COPY face-processing/service/assets /app/face-processing/service/assets
+COPY face-processing/service/app.py /app/app.py
+COPY face-processing/service/assets /app/assets
 # Inference only needs read access to code/models and writable /tmp.
 USER 10001:10001
-CMD ["gunicorn", "--bind", "0.0.0.0:3000", "--workers", "1", "--threads", "4", "--timeout", "300", "--graceful-timeout", "30", "--access-logfile", "-", "--error-logfile", "-", "tools.native_accurate_backend:app"]
+CMD ["gunicorn", "--bind", "0.0.0.0:3000", "--workers", "1", "--threads", "4", "--timeout", "300", "--graceful-timeout", "30", "--access-logfile", "-", "--error-logfile", "-", "app:app"]

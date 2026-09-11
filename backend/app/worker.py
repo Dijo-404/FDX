@@ -822,7 +822,8 @@ def finalize_ready_events() -> None:
                     (Event.status == "DELIVERING")
                     & ~select(Delivery.id).where(Delivery.event_id == Event.id, Delivery.status == "queued").exists()
                 )
-                | (Event.auto_send_gallery & (missing_gallery | unsent_gallery)),
+                | missing_gallery
+                | (Event.auto_send_gallery & unsent_gallery),
                 select(Photo.id).where(Photo.event_id == Event.id).exists(),
                 ~select(Photo.id)
                 .where(Photo.event_id == Event.id, func.lower(Photo.processing_status).notin_(READY_PHOTO_STATUSES))

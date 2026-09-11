@@ -12,7 +12,7 @@ FDX has two intentionally separate deployment types.
 From the repository root:
 
 ```sh
-./run-platform.sh
+./start.sh
 ```
 
 The command creates `.env` with random local credentials on first use, builds every application image, and starts the complete stack. Only the web UI is published, on the loopback interface at `http://127.0.0.1:8080` by default. Persistent data remains in Docker volumes.
@@ -20,7 +20,7 @@ The command creates `.env` with random local credentials on first use, builds ev
 Stop the stack without deleting its data:
 
 ```sh
-./stop-platform.sh
+./stop.sh
 ```
 
 Use the explicit Compose file for other local operations:

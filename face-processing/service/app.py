@@ -22,11 +22,11 @@ import onnxruntime as ort
 from flask import Flask, jsonify, request
 from werkzeug.exceptions import RequestEntityTooLarge
 
-ROOT = Path(__file__).resolve().parents[1]
-MODEL_ROOT = Path(os.environ.get("MODELS_ROOT", ROOT / "face-processing" / "models"))
-DETECTOR_MODEL = MODEL_ROOT / "detection" / "retinaface-r50.onnx"
-RECOGNITION_MODEL = MODEL_ROOT / "recognition" / "adaface-ir101-ms1mv2.onnx"
-WARMUP_IMAGE = ROOT / "face-processing" / "service" / "assets" / "warmup" / "einstein.jpeg"
+SERVICE_ROOT = Path(__file__).resolve().parent
+MODEL_ROOT = Path(os.environ.get("MODELS_ROOT", SERVICE_ROOT.parent / "models"))
+DETECTOR_MODEL = MODEL_ROOT / "detection" / "retinaface.onnx"
+RECOGNITION_MODEL = MODEL_ROOT / "recognition" / "adaface.onnx"
+WARMUP_IMAGE = SERVICE_ROOT / "assets" / "warmup" / "einstein.jpeg"
 PORT = int(os.environ.get("ML_PORT", "3000"))
 IMAGE_LENGTH_LIMIT = int(os.environ.get("IMG_LENGTH_LIMIT", "1280"))
 DEVICE = os.environ.get("FDX_DEVICE", "auto").strip().lower()

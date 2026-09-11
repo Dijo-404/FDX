@@ -20,45 +20,51 @@ The product workflow is documented in [docs/workflow.md](docs/workflow.md), the 
 
 ```mermaid
 flowchart TB
-    Admin[Administrators and Staff] --> Web
-    Participant[Participants] --> Web
-    Web[React application / NGINX] --> API[FastAPI API]
-    API --> DB[(PostgreSQL + pgvector)]
-    API --> Redis[(Redis: rate limits and health cache)]
-    API --> Outbox[Transactional outbox]
-    Outbox --> Kafka[Kafka]
-    Kafka --> Worker[Background worker]
+    Admin["Administrators and Staff"] --> Web
+    Participant["Participants"] --> Web
+    Web["React application / NGINX"] --> API["FastAPI API"]
+    API --> DB[("PostgreSQL + pgvector")]
+    API --> Redis[("Redis: rate limits and health cache")]
+    API --> Outbox["Transactional outbox"]
+    Outbox --> Kafka["Kafka"]
+    Kafka --> Worker["Background worker"]
     DB -->|Durable job fallback| Worker
-    Worker --> ML[Gunicorn / ONNX Runtime<br/>RetinaFace + AdaFace]
+    Worker --> ML["RetinaFace + AdaFace inference"]
     API -->|New selfie only| ML
     Worker --> DB
-    API --> Storage[(Private media storage)]
+    API --> Storage[("Private media storage")]
     Worker --> Storage
     Web -->|Presigned production uploads| Storage
-    Worker --> Email[SES / Resend / local outbox]
+    Worker --> Email["SES / Resend / local outbox"]
 ```
 
 PostgreSQL is the source of truth for users, events, jobs, face identities, matches, and delivery state. Redis is used for rate limiting and health caching. Kafka transports processing work; a persisted PostgreSQL queue lets workers recover queued work when Kafka is unavailable. Original images, selfies, thumbnails, and gallery ZIPs live in private object storage, rather than inside database rows.
 
-| Path                               | Responsibility                                                                                  |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `webapp/`                          | React/Vite dashboards and participant enrollment/gallery pages                                  |
-| `backend/app/`                     | FastAPI routes, authorization, SQLAlchemy models, storage/email adapters, matching, and workers |
-| `backend/alembic/`                 | Versioned PostgreSQL schema migrations                                                          |
-| `backend/tests/`                   | Backend security, workflow, storage, and face-index regression tests                            |
-| `face-processing/service/`         | CPU/GPU inference image definitions, dependencies, and warmup fixture                           |
-| `face-processing/models/`          | ONNX model locations and integrity manifest                                                     |
-| `tools/native_accurate_backend.py` | Inference service implementation                                                                |
-| `tools/`                           | Model verification, local test runner, and live acceptance checks                               |
-| `deploy/`                          | NGINX configuration, cloud environment contract, and AWS infrastructure/publishing scripts      |
-| `docs/`                            | Product requirements, implementation map, validation evidence, and cost estimate                |
-| `compose.local.yml`                | Self-contained local deployment                                                                 |
-| `compose.cloud.yml`                | Application containers connected to managed production dependencies                             |
-| `compose.gpu.yml`                  | NVIDIA device reservation for a cloud GPU inference image                                       |
+| Path                             | Responsibility                                                                                  |
+| -------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `webapp/`                        | React/Vite dashboards and participant enrollment/gallery pages                                  |
+| `backend/app/`                   | FastAPI routes, authorization, SQLAlchemy models, storage/email adapters, matching, and workers |
+| `backend/alembic/`               | Versioned PostgreSQL schema migrations                                                          |
+| `backend/tests/`                 | Backend security, workflow, storage, and face-index regression tests                            |
+| `face-processing/service/`       | Gunicorn / ONNX Runtime inference service, CPU/GPU images, and warmup fixture                   |
+| `face-processing/models/`        | ONNX model locations and integrity manifest                                                     |
+| `face-processing/service/app.py` | Inference service implementation                                                                |
+| `tools/`                         | Model verification, local test runner, and live acceptance checks                               |
+| `deploy/`                        | NGINX configuration, cloud environment contract, and AWS infrastructure/publishing scripts      |
+| `docs/`                          | Product requirements, implementation map, validation evidence, and cost estimate                |
+| `compose.local.yml`              | Self-contained local deployment                                                                 |
+| `compose.cloud.yml`              | Application containers connected to managed production dependencies                             |
+| `compose.gpu.yml`                | NVIDIA device reservation for a cloud GPU inference image                                       |
 
 The original `/api` dashboard endpoints and additive `/api/v2` endpoints coexist. V2 covers rotating sessions, import preview, upload batches, processing, enrollment, gallery exports, and delivery. Authorization and tenant checks are enforced by the API.
 
-The [AWS cost-estimate workbook](docs/aws-cost-estimate.xlsx) is the single detailed planning snapshot. It contains illustrative inputs, rather than live pricing. Regenerate that workbook with `python tools/create_aws_autoscaling_report.py` after reviewing its assumptions; the generator no longer creates additional export copies.
+The [AWS cost-estimate workbook](docs/aws-cost-estimate.xlsx) is the single detailed planning snapshot. It contains illustrative inputs, rather than live pricing. Regenerate that workbook with `python tools/create_cost_report.py` after reviewing its assumptions; the generator no longer creates additional export copies.
+
+## Naming conventions
+
+Use short, descriptive filenames. Python modules and automation scripts in `tools/` use `snake_case`; web helpers and hooks use `camelCase`; React components use `PascalCase`; documentation uses `kebab-case`. Keep standard entrypoints such as `README.md`, `Dockerfile`, and `app.py`. Compose files use `compose.<environment>.yml`, with `compose.gpu.yml` as the GPU override. Database migrations keep their revision identifiers.
+
+Model artifacts use `retinaface.onnx` and `adaface.onnx`. The checksum manifest identifies the exact model bytes. Model-version settings and stored records retain the architecture and training variant, such as `retinaface-r50` and `adaface-ir101-ms1mv2`, so embedding compatibility remains explicit.
 
 ## Persistent face identities and matching
 
@@ -80,7 +86,7 @@ sequenceDiagram
     Attendee->>API: Consent and submit a new selfie
     API->>ML: Detect and embed this selfie
     ML-->>API: Participant embedding
-    API->>DB: Save enrollment; compare with stored event face index
+    API->>DB: Save enrollment and compare with stored event face index
     DB-->>API: Persisted eligible photo matches
     API-->>Attendee: Private matched-photo gallery
     Attendee->>API: Reopen gallery
@@ -125,15 +131,17 @@ Install Docker Engine with the Compose plugin, Bash, OpenSSL, and standard GNU s
 Supply the two ONNX artifacts at these exact paths:
 
 ```text
-face-processing/models/detection/retinaface-r50.onnx
-face-processing/models/recognition/adaface-ir101-ms1mv2.onnx
+face-processing/models/detection/retinaface.onnx
+face-processing/models/recognition/adaface.onnx
 ```
+
+For an existing checkout, rename `retinaface-r50.onnx` to `retinaface.onnx` in the detection directory and `adaface-ir101-ms1mv2.onnx` to `adaface.onnx` in the recognition directory. This changes filenames only; keep the same model bytes and model-version settings.
 
 The model files are not downloaded automatically. They must match the repository manifest and be readable by inference container UID `10001`.
 
 ```sh
 ./tools/verify_models.sh
-./run-platform.sh
+./start.sh
 ```
 
 The first start creates a private `.env` with randomly generated database, JWT, administrator, webhook, and verification credentials. Open `http://127.0.0.1:8080` and sign in with `FDX_SUPER_ADMIN_EMAIL` and `FDX_SUPER_ADMIN_PASSWORD` from that file. Keep `.env` private. If an existing `.env` predates a newly required setting, add it from `.env.example`; the launcher does not overwrite existing credentials.
@@ -143,7 +151,7 @@ Only the web port is published, bound to loopback. API, inference, database, Red
 ```sh
 docker compose --env-file .env -f compose.local.yml ps
 docker compose --env-file .env -f compose.local.yml logs --tail=100 api worker ml
-./stop-platform.sh
+./stop.sh
 ```
 
 Stopping preserves Docker volumes. Keep those volumes when upgrading or restarting. Deleting volumes also deletes local database and media storage.
@@ -222,7 +230,7 @@ For integration checks against a running disposable local/staging deployment:
 ```sh
 node tools/verify_platform.mjs
 FDX_VERIFY_FACE_IMAGE=/path/to/clear-face.jpg node tools/verify_platform.mjs
-FDX_VERIFY_FACE_IMAGE=/path/to/clear-face.jpg node tools/verify_v2.mjs
+FDX_VERIFY_FACE_IMAGE=/path/to/clear-face.jpg node tools/verify_workflow.mjs
 ```
 
 The live verifiers create and mutate test records, exercise tenant/staff authorization, uploads, enrollment, processing, galleries, delivery, and deletion. They read credentials from the private `.env`. V2 requires a real face image. `FDX_VERIFY_XLS=/path/to/participants.xls` adds legacy Excel coverage to the platform verifier. Unit tests do not substitute for this real-model integration path.

@@ -3,7 +3,7 @@ import math
 import unittest
 from unittest.mock import patch
 
-from tools import native_accurate_backend as service
+import app as service
 
 
 class FaceServiceSmokeTests(unittest.TestCase):

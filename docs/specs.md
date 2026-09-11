@@ -283,14 +283,14 @@ Current frontend role name `college` should be migrated to `org_admin`.
 
 ```mermaid
 flowchart TD
-    A[FDX Login] --> B[Email + Password]
-    B --> C[POST /api/v2/auth/login]
-    C --> D{Valid credentials?}
-    D -- No --> E[401 Invalid credentials]
-    D -- Yes --> F[Issue Access Token + Refresh Session]
-    F --> G{Role}
-    G -- super_admin --> H[/admin]
-    G -- org_admin --> I[/organization]
+    A["FDX Login"] --> B["Email + Password"]
+    B --> C["POST /api/v2/auth/login"]
+    C --> D{"Valid credentials?"}
+    D -- No --> E["401 Invalid credentials"]
+    D -- Yes --> F["Issue Access Token + Refresh Session"]
+    F --> G{"Role"}
+    G -- super_admin --> H["/admin"]
+    G -- org_admin --> I["/organization"]
 ```
 
 Requirements:
@@ -497,17 +497,17 @@ DELETED
 
 ```mermaid
 flowchart TD
-    A[Super Admin] --> B[Organizations]
-    B --> C[Create Organization]
-    C --> D[Name]
-    D --> E[Type: College or Company]
-    E --> F[Primary Contact]
-    F --> G[Storage Quota]
-    G --> H[Retention Policy]
-    H --> I[Optional Account Expiry]
-    I --> J[Create]
-    J --> K[Organization ACTIVE]
-    K --> L[Create Organization Admin]
+    A["Super Admin"] --> B["Organizations"]
+    B --> C["Create Organization"]
+    C --> D["Name"]
+    D --> E["Type: College or Company"]
+    E --> F["Primary Contact"]
+    F --> G["Storage Quota"]
+    G --> H["Retention Policy"]
+    H --> I["Optional Account Expiry"]
+    I --> J["Create"]
+    J --> K["Organization ACTIVE"]
+    K --> L["Create Organization Admin"]
 ```
 
 Validation:
@@ -611,18 +611,18 @@ An Organization Admin must not be able to extend retention beyond the maximum po
 
 ```mermaid
 flowchart TD
-    A[Scheduled Retention Worker] --> B[Find expired resources]
-    B --> C{Expired?}
-    C -- No --> D[Keep]
-    C -- Yes --> E[Mark deletion pending]
-    E --> F[Delete private galleries]
-    F --> G[Delete face match data]
-    G --> H[Delete face detections/embeddings]
-    H --> I[Delete enrollment image]
-    I --> J[Delete event media or archive if policy allows]
-    J --> K[Update storage ledger]
-    K --> L[Write audit log]
-    L --> M[Mark deletion complete]
+    A["Scheduled Retention Worker"] --> B["Find expired resources"]
+    B --> C{"Expired?"}
+    C -- No --> D["Keep"]
+    C -- Yes --> E["Mark deletion pending"]
+    E --> F["Delete private galleries"]
+    F --> G["Delete face match data"]
+    G --> H["Delete face detections/embeddings"]
+    H --> I["Delete enrollment image"]
+    I --> J["Delete event media or archive if policy allows"]
+    J --> K["Update storage ledger"]
+    K --> L["Write audit log"]
+    L --> M["Mark deletion complete"]
 ```
 
 Important:
@@ -873,22 +873,22 @@ Participants do not create an account.
 
 ```mermaid
 flowchart TD
-    A[Enrollment Email] --> B[Open Secure Link]
-    B --> C[Validate Token]
-    C --> D[Show Event + Organization]
-    D --> E[Privacy / Consent]
-    E --> F[Camera Permission]
-    F --> G[Take Selfie]
-    G --> H[Preview]
-    H --> I{Accept?}
+    A["Enrollment Email"] --> B["Open Secure Link"]
+    B --> C["Validate Token"]
+    C --> D["Show Event + Organization"]
+    D --> E["Privacy / Consent"]
+    E --> F["Camera Permission"]
+    F --> G["Take Selfie"]
+    G --> H["Preview"]
+    H --> I{"Accept?"}
     I -- No --> G
-    I -- Yes --> J[Upload]
-    J --> K[Face Quality Validation]
-    K --> L{Usable?}
-    L -- No --> M[Ask for Retake]
+    I -- Yes --> J["Upload"]
+    J --> K["Face Quality Validation"]
+    K --> L{"Usable?"}
+    L -- No --> M["Ask for Retake"]
     M --> G
-    L -- Yes --> N[Generate Embedding]
-    N --> O[Mark Participant Enrolled]
+    L -- Yes --> N["Generate Embedding"]
+    N --> O["Mark Participant Enrolled"]
 ```
 
 ---
@@ -979,14 +979,14 @@ For large events, the browser must upload directly to S3 using presigned multipa
 
 ```mermaid
 flowchart TD
-    A[Organization Admin] --> B[Event]
-    B --> C[Create Upload Batch]
-    C --> D[Request Presigned URLs]
-    D --> E[Browser uploads directly to S3]
-    E --> F[Complete Upload]
-    F --> G[Backend verifies object]
-    G --> H[Create media record]
-    H --> I[Publish processing job]
+    A["Organization Admin"] --> B["Event"]
+    B --> C["Create Upload Batch"]
+    C --> D["Request Presigned URLs"]
+    D --> E["Browser uploads directly to S3"]
+    E --> F["Complete Upload"]
+    F --> G["Backend verifies object"]
+    G --> H["Create media record"]
+    H --> I["Publish processing job"]
 ```
 
 ---
@@ -3144,24 +3144,24 @@ Recommended production architecture:
 
 ```mermaid
 flowchart TD
-    U[Browser] --> CDN[CDN / TLS / WAF optional]
-    CDN --> FE[React Frontend]
-    U --> N[NGINX / API Gateway]
-    N --> API[FastAPI API]
+    U["Browser"] --> CDN["CDN / TLS / WAF optional"]
+    CDN --> FE["React Frontend"]
+    U --> N["NGINX / API Gateway"]
+    N --> API["FastAPI API"]
 
-    API --> PG[(PostgreSQL)]
-    API --> R[(Redis)]
-    API --> K[Kafka]
-    API --> S3[(S3 Private Storage)]
+    API --> PG[("PostgreSQL")]
+    API --> R[("Redis")]
+    API --> K["Kafka"]
+    API --> S3[("S3 Private Storage")]
 
-    K --> ML[GPU ML Worker]
-    K --> EW[Email Worker]
-    K --> RW[Retention Worker]
-    K --> GW[Gallery/Export Worker]
+    K --> ML["GPU ML Worker"]
+    K --> EW["Email Worker"]
+    K --> RW["Retention Worker"]
+    K --> GW["Gallery/Export Worker"]
 
     ML --> S3
     ML --> PG
-    EW --> EMAIL[Resend or AWS SES]
+    EW --> EMAIL["Resend or AWS SES"]
     RW --> S3
     RW --> PG
     GW --> S3
@@ -4060,30 +4060,32 @@ erDiagram
 
 ```mermaid
 flowchart TD
-    SA[Super Admin] --> O[Create Organization]
-    O --> OA[Create Organization Admin]
-    OA --> L[Organization Admin Login]
-    L --> E[Create Event]
-    E --> P[Upload Participants]
-    P --> INV[Send Enrollment Invitations]
-    INV --> SELF[Participant Captures Selfie]
-    SELF --> ENR[Create Face Enrollment]
+    SA["Super Admin"] --> O["Create Organization"]
+    O --> OA["Create Organization Admin"]
+    OA --> L["Organization Admin Login"]
+    L --> E["Create Event"]
+    E --> P["Upload Participants"]
+    P --> INV["Send Enrollment Invitations"]
+    INV --> SELF["Participant Captures Selfie"]
+    SELF --> ENR["Create Face Enrollment"]
 
-    E --> UP[Upload Event Photos]
-    UP --> S3[S3 Private Storage]
-    S3 --> K[Kafka Processing Queue]
-    K --> ML[RetinaFace + AdaFace]
-    ML --> M[Match Participants]
+    E --> UP["Upload Event Photos"]
+    UP --> S3["S3 Private Storage"]
+    S3 --> K["Kafka Processing Queue"]
+    K --> ML["RetinaFace + AdaFace"]
+    ML --> M["Match Participants"]
     ENR --> M
-    M --> R{Confidence}
-    R -->|High| A[Auto Match]
-    R -->|Medium| REV[Review]
-    R -->|Low| U[Unknown]
-    A --> G[Build Gallery]
-    REV --> G
-    G --> EM[Send Result Email]
-    EM --> PG[Participant Private Gallery]
-    PG --> D[View / Download]
+    M --> R{"Threshold, quality and runner-up checks pass?"}
+    R -->|Yes| A["Auto Match"]
+    R -->|No| U["Unmatched or Rejected"]
+    A --> G["Build Gallery"]
+    G --> Complete{"All uploads and photos complete?"}
+    Complete -->|Yes| Policy{"Automatic sending enabled?"}
+    Policy -->|No| Approval["Organization admin approval"]
+    Policy -->|Yes| EM["Send Result Email"]
+    Approval --> EM
+    EM --> PG["Participant Private Gallery"]
+    PG --> D["View / Download"]
 ```
 
 ---
@@ -4092,26 +4094,26 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    FDX[FDX] --> AUTH[Single Authentication]
-    AUTH --> ROLE{Role Resolver}
-    ROLE --> ADMIN[Super Admin Frontend]
-    ROLE --> ORG[Organization Frontend]
+    FDX["FDX"] --> AUTH["Single Authentication"]
+    AUTH --> ROLE{"Role Resolver"}
+    ROLE --> ADMIN["Super Admin Frontend"]
+    ROLE --> ORG["Organization Frontend"]
 
-    ADMIN --> API[NGINX / FastAPI]
+    ADMIN --> API["NGINX / FastAPI"]
     ORG --> API
 
-    API --> PG[(PostgreSQL)]
-    API --> REDIS[(Redis)]
-    API --> KAFKA[Kafka]
-    API --> S3[(S3)]
+    API --> PG[("PostgreSQL")]
+    API --> REDIS[("Redis")]
+    API --> KAFKA["Kafka"]
+    API --> S3[("S3")]
 
-    KAFKA --> ML[ML Worker]
-    KAFKA --> EMAIL[Email Worker]
-    KAFKA --> RET[Retention Worker]
+    KAFKA --> ML["ML Worker"]
+    KAFKA --> EMAIL["Email Worker"]
+    KAFKA --> RET["Retention Worker"]
 
     ML --> PG
     ML --> S3
-    EMAIL --> PROVIDER[Resend / SES]
+    EMAIL --> PROVIDER["Resend / SES"]
     RET --> PG
     RET --> S3
 ```

@@ -43,13 +43,13 @@ Each publish creates a unique release ID and performs these steps:
 
 ```mermaid
 flowchart LR
-    Build[Build and push release images] --> Digests[Resolve immutable digests]
-    Digests --> Upload[Upload versioned models and Compose]
-    Upload --> Manifest[Write release manifest]
-    Manifest --> Current[Update current.json]
-    Current --> Refresh[Launch replacement hosts]
-    Refresh --> Healthy[Wait for health and warmup]
-    Healthy --> Retire[Retire old hosts]
+    Build["Build and push release images"] --> Digests["Resolve immutable digests"]
+    Digests --> Upload["Upload versioned models and Compose"]
+    Upload --> Manifest["Write release manifest"]
+    Manifest --> Current["Update current.json"]
+    Current --> Refresh["Launch replacement hosts"]
+    Refresh --> Healthy["Wait for health and warmup"]
+    Healthy --> Retire["Retire old hosts"]
 ```
 
 Hosts download `current.json` once, then use only that manifest's artifact keys and image digests. A failed image or artifact upload leaves the previous pointer in place. A failed refresh can leave the new pointer published while existing hosts still run the previous release; inspect both the refresh state and host manifests before retrying.

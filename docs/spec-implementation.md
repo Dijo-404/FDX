@@ -24,7 +24,7 @@ This document maps the authoritative requirements in [`specs.md`](specs.md) to e
 
 ## Automated acceptance evidence
 
-`tools/verify_v2.mjs` runs the production-shaped workflow against the live stack and fails on any contract violation. It verifies:
+`tools/verify_workflow.mjs` runs the production-shaped workflow against the live stack and fails on any contract violation. It verifies:
 
 - refresh rotation, replay rejection, single-use invitations, and logout revocation;
 - mandatory cross-tenant event GET, PATCH, and upload-reservation denial as `404`;

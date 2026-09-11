@@ -43,7 +43,7 @@ elif command[:2] == ["ecr", "describe-images"]:
     print("None" if os.getenv("FDX_PUBLISH_INVALID_DIGEST") else "sha256:" + "a" * 64)
 elif command[:2] == ["s3", "cp"]:
     source, target = command[2:4]
-    if os.getenv("FDX_PUBLISH_FAIL_UPLOAD") and target.endswith("adaface-ir101-ms1mv2.onnx"):
+    if os.getenv("FDX_PUBLISH_FAIL_UPLOAD") and target.endswith("adaface.onnx"):
         raise SystemExit("Simulated model upload failure")
     destination = Path(os.environ["FDX_PUBLISH_TEST_STORAGE"]) / target.removeprefix("s3://")
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -70,8 +70,8 @@ class PublishReleaseTests(unittest.TestCase):
         verifier.write_text("#!/bin/sh\nexit 0\n")
         verifier.chmod(0o755)
         for path in (
-            "face-processing/models/detection/retinaface-r50.onnx",
-            "face-processing/models/recognition/adaface-ir101-ms1mv2.onnx",
+            "face-processing/models/detection/retinaface.onnx",
+            "face-processing/models/recognition/adaface.onnx",
             "compose.cloud.yml",
         ):
             asset = self.root / path

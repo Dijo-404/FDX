@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 from app.auth import hash_password, new_opaque_token, token_pair
 from app.config import settings
 from app.database import SessionLocal
+from app.face_index import refresh_enrollment_matches
 from app.integrations import Storage, storage
 from app.main import app
 from app.models import (
@@ -406,6 +407,80 @@ def test_auto_send_queues_only_after_completion_and_only_once():
             retry_failed_emails()
         with SessionLocal() as db:
             assert db.get(Delivery, seed["delivery_id"]).status == "delivered"
+    finally:
+        cleanup_gallery(seed)
+
+
+def test_late_enrollment_prepares_manual_gallery_without_resending_delivered_galleries():
+    seed = seed_gallery(["ready"])
+    headers = {"Authorization": f"Bearer {seed['access_token']}"}
+    try:
+        with TestClient(app) as client:
+            assert client.post(f"/api/v2/events/{seed['event_id']}/deliveries/send", headers=headers).status_code == 202
+        with patch("app.integrations.settings", replace(settings, email_provider="outbox")):
+            retry_failed_emails()
+        finalize_ready_events()
+        with SessionLocal() as db:
+            event = db.get(Event, seed["event_id"])
+            assert event.status == "DELIVERED"
+            original_token_hash = db.get(Delivery, seed["delivery_id"]).gallery_token_hash
+            token, token_hash = new_opaque_token()
+            participant = Participant(
+                organization_id=event.organization_id,
+                event_id=event.id,
+                name="Late participant",
+                email=f"late-{token[:12]}@example.com",
+                enrollment_status="verified",
+                enrollment_token_hash=token_hash,
+                enrollment_expires_at=utcnow() + timedelta(days=1),
+            )
+            db.add(participant)
+            db.flush()
+            embedding = [-1.0] + [0.0] * 511
+            db.add_all(
+                [
+                    FaceEnrollment(
+                        participant_id=participant.id,
+                        organization_id=event.organization_id,
+                        event_id=event.id,
+                        storage_key=f"tests/{event.id}/late-selfie.jpg",
+                        embedding=embedding,
+                        embedding_vector=embedding,
+                        detector_confidence=0.99,
+                    ),
+                    FaceDetection(
+                        organization_id=event.organization_id,
+                        event_id=event.id,
+                        photo_id=seed["photo_ids"][0],
+                        box={"probability": 0.99},
+                        embedding=embedding,
+                        embedding_vector=embedding,
+                        detector_confidence=0.99,
+                    ),
+                ]
+            )
+            assert refresh_enrollment_matches(db, participant, embedding)["photos"] == 1
+            db.commit()
+            participant_id = participant.id
+        finalize_ready_events()
+        with SessionLocal() as db:
+            gallery = db.scalar(select(Delivery).where(Delivery.participant_id == participant_id))
+            assert gallery is not None
+            assert gallery.status == "ready"
+            event = db.get(Event, seed["event_id"])
+            assert event_delivery_readiness(db, event)["state"] == "awaiting_approval"
+            assert db.scalar(select(func.count(EmailOutbox.id)).where(EmailOutbox.delivery_id == gallery.id)) == 0
+        with TestClient(app) as client:
+            first = client.post(f"/api/v2/events/{seed['event_id']}/deliveries/send", headers=headers)
+            assert first.status_code == 202
+            assert first.json()["data"]["deliveries_queued"] == 1
+            second = client.post(f"/api/v2/events/{seed['event_id']}/deliveries/send", headers=headers)
+            assert second.json()["data"]["deliveries_queued"] == 0
+        with SessionLocal() as db:
+            original = db.get(Delivery, seed["delivery_id"])
+            assert original.status == "delivered"
+            assert original.gallery_token_hash == original_token_hash
+            assert db.scalar(select(func.count(EmailOutbox.id)).where(EmailOutbox.delivery_id == original.id)) == 1
     finally:
         cleanup_gallery(seed)
 

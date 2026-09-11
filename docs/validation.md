@@ -22,7 +22,19 @@ Session validation checks JWT claims, session ownership, and revocation across b
 
 Statistics use batched queries and report real totals even when a feed is capped. Connection pools and inference threads are configurable. ZIP generation streams photo content through temporary files and bounded multipart uploads. The frontend deduplicates requests, rejects stale responses, pauses hidden-tab polling, preserves unsaved settings, and uses accessible dialogs and navigation. Browser verification also covered participant enrollment, approval, private galleries, and mobile staff restrictions.
 
-## Validation
+## Final naming and diagram review
+
+Launchers are `start.sh` and `stop.sh`; the cost generator and workflow verifier are `tools/create_cost_report.py` and `tools/verify_workflow.mjs`. The inference entrypoint is `face-processing/service/app.py`. Model filenames are `retinaface.onnx` and `adaface.onnx`, with verified original checksums and unchanged persisted version identifiers. The README records naming conventions and the rename steps for existing model files.
+
+All 32 Mermaid blocks were parsed and rendered with Mermaid 11.12.3 in headless Chromium under strict security settings, and every output passed SVG XML validation. The review fixed an unescaped sequence-message semicolon, slash-prefixed route labels, and HTML line breaks that produced malformed SVG. Flowchart labels use quoted plain text. The specification's end-to-end diagram now applies the implemented matching checks and email approval policy. These are local rendering checks; GitHub's hosted renderer was not exercised.
+
+Both inference images now default `MODELS_ROOT=/app/models`, matching the Compose model mounts. The model-only mount preserves the application code packaged in the image. The CPU inference image built successfully; five real-model smoke tests passed. Default Gunicorn startup with warmup and the model-only bind mount returned HTTP 200 with both models ready. GPU runtime and AWS deployment were not exercised.
+
+The worker also recovers gallery delivery when a participant enrolls after a manually approved event has already been delivered. A regression test covers that sequence while retaining approval and processing-readiness checks.
+
+Checks repeated for this review passed: 102 backend tests, 18 frontend tests, three offline AWS publication tests, repository formatting and lint, the frontend production build, Alembic upgrade and schema comparison, all Compose variants, CloudFormation parsing, and shell syntax. The earlier live workflow and browser evidence below was not repeated as part of this review.
+
+## Earlier validation
 
 | Check                                                         | Result                                                                                                                   |
 | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
@@ -34,7 +46,7 @@ Statistics use batched queries and report real totals even when a feed is capped
 | CPU inference smoke tests                                     | 5 passed with verified ONNX files and a real face image                                                                  |
 | Proxy integration                                             | Passed trusted/untrusted client IP and protocol handling, header sanitization, and invalid configuration rejection       |
 | `tools/verify_platform.mjs` with a real face                  | Passed uploads, thumbnails, gallery access, staff restrictions, deletion, and quota release                              |
-| `tools/verify_v2.mjs` with a real face                        | Passed enrollment, 512-dimensional embedding, processing, tenant isolation, approval, ZIP export, and session revocation |
+| `tools/verify_workflow.mjs` with a real face                  | Passed enrollment, 512-dimensional embedding, processing, tenant isolation, approval, ZIP export, and session revocation |
 | Browser smoke                                                 | Login and Super Admin dashboard rendered without JavaScript errors                                                       |
 | Dependency audits                                             | No known vulnerabilities reported for frontend, backend, CPU, or GPU requirements                                        |
 | Container builds                                              | API, web, and CPU inference images built successfully                                                                    |

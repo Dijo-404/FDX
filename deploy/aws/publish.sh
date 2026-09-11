@@ -45,8 +45,8 @@ image_digest() {
   printf '%s\n' "$release_digest"
 }
 
-DETECTION_MODEL="$PROJECT_ROOT/face-processing/models/detection/retinaface-r50.onnx"
-RECOGNITION_MODEL="$PROJECT_ROOT/face-processing/models/recognition/adaface-ir101-ms1mv2.onnx"
+DETECTION_MODEL="$PROJECT_ROOT/face-processing/models/detection/retinaface.onnx"
+RECOGNITION_MODEL="$PROJECT_ROOT/face-processing/models/recognition/adaface.onnx"
 
 aws ecr get-login-password --region "$AWS_DEPLOY_REGION" | docker login --username AWS --password-stdin "$REGISTRY"
 
@@ -67,13 +67,13 @@ jq -n \
   --arg web_image "$WEB_REPOSITORY@$WEB_DIGEST" \
   --arg ml_image "$ML_REPOSITORY@$ML_DIGEST" \
   --arg compose_key "$RELEASE_PREFIX/compose.cloud.yml" \
-  --arg detector_key "$RELEASE_PREFIX/retinaface-r50.onnx" \
-  --arg embedder_key "$RELEASE_PREFIX/adaface-ir101-ms1mv2.onnx" \
+  --arg detector_key "$RELEASE_PREFIX/retinaface.onnx" \
+  --arg embedder_key "$RELEASE_PREFIX/adaface.onnx" \
   '{release_id: $release_id, api_image: $api_image, web_image: $web_image, ml_image: $ml_image, compose_key: $compose_key, detector_key: $detector_key, embedder_key: $embedder_key}' \
   > "$RELEASE_MANIFEST"
 
-aws s3 cp "$DETECTION_MODEL" "s3://$MEDIA_BUCKET/$RELEASE_PREFIX/retinaface-r50.onnx" --region "$AWS_DEPLOY_REGION"
-aws s3 cp "$RECOGNITION_MODEL" "s3://$MEDIA_BUCKET/$RELEASE_PREFIX/adaface-ir101-ms1mv2.onnx" --region "$AWS_DEPLOY_REGION"
+aws s3 cp "$DETECTION_MODEL" "s3://$MEDIA_BUCKET/$RELEASE_PREFIX/retinaface.onnx" --region "$AWS_DEPLOY_REGION"
+aws s3 cp "$RECOGNITION_MODEL" "s3://$MEDIA_BUCKET/$RELEASE_PREFIX/adaface.onnx" --region "$AWS_DEPLOY_REGION"
 aws s3 cp "$PROJECT_ROOT/compose.cloud.yml" "s3://$MEDIA_BUCKET/$RELEASE_PREFIX/compose.cloud.yml" --region "$AWS_DEPLOY_REGION"
 aws s3 cp "$RELEASE_MANIFEST" "s3://$MEDIA_BUCKET/$RELEASE_PREFIX/release.json" --region "$AWS_DEPLOY_REGION"
 aws s3 cp "$RELEASE_MANIFEST" "s3://$MEDIA_BUCKET/deployments/current.json" --region "$AWS_DEPLOY_REGION"

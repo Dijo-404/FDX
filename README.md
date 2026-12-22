@@ -300,3 +300,7 @@ Also back up the `object_storage` volume with a consistent snapshot while upload
 Application deletion removes active object keys and derived database records. Versioned S3 storage can retain older object versions until its configured 30-day noncurrent-version expiry; backups have their own retention. Align those settings with the declared deletion policy. The independent S3 lifecycle expires event objects after `DeleteAfterDays` (default `365`), so event retention must not promise availability beyond that ceiling.
 
 Before promoting a release, run the real-model acceptance flow with private S3, managed dependencies, HTTPS, and outbound email; test backup restoration; calibrate matching against the intended event population; and measure target event sizes and concurrent uploads. The repository supplies production deployment components and automated checks, but source checks cannot establish the availability, model accuracy, delivery success, or capacity of an untested live installation.
+
+## License
+
+The FDX source code is available under the [MIT License](LICENSE). The downloaded face models are not: they are for [non-commercial research only](face-processing/models/LICENSE.md).

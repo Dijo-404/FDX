@@ -65,7 +65,8 @@ jobs:
       - run: alembic -c backend/alembic.ini upgrade head
       - run: alembic -c backend/alembic.ini check
       - run: pytest -q backend/tests
-      - run: pip-audit -r backend/requirements.txt
+      # CVE-2026-137940 has no fixed Pillow release and affects only ImageMath, which FDX does not use.
+      - run: pip-audit -r backend/requirements.txt --ignore-vuln CVE-2026-137940
       - run: pip-audit -r face-processing/service/requirements-cpu.txt
       - run: pip-audit -r face-processing/service/requirements-gpu.txt
 

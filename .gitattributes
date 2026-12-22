@@ -1,0 +1,2 @@
+# Shell scripts and checksums must keep LF endings, including in Windows checkouts.
+* text=auto eol=lf

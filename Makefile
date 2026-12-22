@@ -40,6 +40,7 @@ check: format-check lint test build
 
 audit:
 	$(NPM) --prefix webapp audit --audit-level=high
-	$(PYTHON) -m pip_audit -r backend/requirements.txt
+	# CVE-2026-137940 has no fixed Pillow release and affects only ImageMath, which FDX does not use.
+	$(PYTHON) -m pip_audit -r backend/requirements.txt --ignore-vuln CVE-2026-137940
 	$(PYTHON) -m pip_audit -r face-processing/service/requirements-cpu.txt
 	$(PYTHON) -m pip_audit -r face-processing/service/requirements-gpu.txt

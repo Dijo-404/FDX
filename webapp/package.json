@@ -21,7 +21,7 @@
     "motion": "^13.1.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
-    "react-router-dom": "^7.18.2"
+    "react-router-dom": "^7.18.8"
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",
@@ -30,6 +30,6 @@
     "@vitejs/plugin-react": "^6.0.4",
     "oxlint": "^1.75.0",
     "prettier": "3.9.6",
-    "vite": "^8.2.0"
+    "vite": "^8.4.5"
   }
 }

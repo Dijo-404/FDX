@@ -41,6 +41,12 @@ class FaceServiceSmokeTests(unittest.TestCase):
                 response = self.client.post("/find_faces", data={"file": (io.BytesIO(content), "bad.jpg")})
                 self.assertEqual(response.status_code, 400)
 
+    def test_photo_larger_than_one_read_chunk_is_accepted(self):
+        # Trailing newlines make the multipart parser carry bytes between chunks, as real photos do.
+        photo = service.WARMUP_IMAGE.read_bytes() + b"\r\n" * 512 * 1024
+        response = self.client.post("/find_faces?limit=1", data={"file": (io.BytesIO(photo), "face.jpg")})
+        self.assertEqual(response.status_code, 200)
+
     def test_upload_limit_is_enforced(self):
         with patch.object(service, "MAX_MEDIA_FILE_BYTES", 4):
             response = self.client.post("/find_faces", data={"file": (io.BytesIO(b"oversized"), "large.jpg")})

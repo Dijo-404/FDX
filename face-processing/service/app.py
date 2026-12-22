@@ -439,7 +439,6 @@ def _plugin_names() -> set[str]:
 app = Flask("fdx-native-accurate-backend")
 app.config.update(
     MAX_CONTENT_LENGTH=MAX_MEDIA_FILE_BYTES + 1024**2,
-    MAX_FORM_MEMORY_SIZE=64 * 1024,
     MAX_FORM_PARTS=8,
 )
 

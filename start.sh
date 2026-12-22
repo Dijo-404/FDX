@@ -6,10 +6,12 @@ cd "$repo_root"
 
 if ! docker compose version >/dev/null 2>&1; then
   echo "Install Docker with the Compose plugin first: https://docs.docker.com/get-docker/" >&2
+  echo "On Windows, also enable this distribution in Docker Desktop under Settings > Resources > WSL integration." >&2
   exit 1
 fi
 if ! docker info >/dev/null 2>&1; then
   echo "Docker is not running, or this user cannot access it." >&2
+  echo "On Windows, start Docker Desktop and enable this distribution under Settings > Resources > WSL integration." >&2
   exit 1
 fi
 if [[ ! -f .env ]] && docker volume inspect fdx_postgres_data >/dev/null 2>&1; then

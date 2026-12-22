@@ -138,7 +138,7 @@ Node.js 22 and Python 3.12 are needed only for checks outside containers.
 
 On first start, `tools/fetch_models.sh` downloads about 380 MB from [Dijo-404/fdx-face-models](https://huggingface.co/Dijo-404/fdx-face-models) and checks each file against `face-processing/models/MANIFEST.sha256`. Files that already exist are never overwritten. If `./tools/verify_models.sh` reports a mismatch for an older local export, move that file away and run `./start.sh` again.
 
-On Windows, install Docker Desktop with the WSL 2 backend and run the same commands in a WSL 2 terminal. Clone inside the WSL file system rather than under `/mnt/c`.
+On Windows, install Docker Desktop with the WSL 2 backend, enable your distribution under **Settings > Resources > WSL integration**, and run the same commands in a WSL 2 terminal. Clone inside the WSL file system rather than under `/mnt/c`.
 
 Both models are licensed for non-commercial research only. Commercial use requires licenses from InsightFace and Michigan State University, or different models. See [the model licenses](face-processing/models/LICENSE.md).
 

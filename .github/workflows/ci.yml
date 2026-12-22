@@ -84,7 +84,7 @@ jobs:
       - run: python -m unittest discover -s deploy/aws/tests
       - run: sudo apt-get update && sudo apt-get install -y shellcheck
       - run: git ls-files -z -- '*.sh' | xargs -0 shellcheck
-      - run: bash -n start.sh stop.sh tools/fetch_models.sh tools/setup_env.sh
+      - run: bash -n start.sh stop.sh tools/fetch_models.sh tools/install_docker.sh tools/setup_env.sh
       - run: sh -n deploy/aws/publish.sh tools/verify_models.sh backend/entrypoint.sh
 
   images:

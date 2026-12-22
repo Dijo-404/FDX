@@ -4,15 +4,18 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$repo_root"
 
-if ! docker compose version >/dev/null 2>&1; then
-  echo "Install Docker with the Compose plugin first: https://docs.docker.com/get-docker/" >&2
-  echo "On Windows, also enable this distribution in Docker Desktop under Settings > Resources > WSL integration." >&2
-  exit 1
-fi
-if ! docker info >/dev/null 2>&1; then
-  echo "Docker is not running, or this user cannot access it." >&2
-  echo "On Windows, start Docker Desktop and enable this distribution under Settings > Resources > WSL integration." >&2
-  exit 1
+if ! docker compose version >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
+  if [[ -n "${FDX_DOCKER_SETUP:-}" ]]; then
+    echo "Docker is installed, but this user still cannot access it. Open a new terminal and run ./start.sh again." >&2
+    exit 1
+  fi
+  ./tools/install_docker.sh
+  export FDX_DOCKER_SETUP=1
+  if docker info >/dev/null 2>&1; then
+    exec ./start.sh
+  fi
+  # A new group membership does not reach this shell until the next login.
+  exec sg docker -c ./start.sh
 fi
 if [[ ! -f .env ]] && docker volume inspect fdx_postgres_data >/dev/null 2>&1; then
   echo "FDX data from an earlier install exists, but its .env is missing, so new passwords would not match." >&2

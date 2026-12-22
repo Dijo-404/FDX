@@ -126,7 +126,7 @@ Defaults use a cosine similarity cutoff of `0.86`, a runner-up margin of `0.10`,
 
 ## Local setup
 
-Install Docker Engine with the Compose plugin, Bash, curl, OpenSSL, and standard GNU shell utilities. Then one command downloads the models, builds the images, and starts PostgreSQL/pgvector, Redis, Kafka, API, worker, inference, and NGINX:
+On Linux or Windows with WSL 2, one command installs Docker if it is missing, downloads the models, builds the images, and starts PostgreSQL/pgvector, Redis, Kafka, API, worker, inference, and NGINX:
 
 ```sh
 git clone https://github.com/Dijo-404/FDX.git
@@ -134,11 +134,11 @@ cd FDX
 ./start.sh
 ```
 
-Node.js 22 and Python 3.12 are needed only for checks outside containers.
+The script needs Bash, curl, OpenSSL, and standard GNU shell utilities, which Ubuntu includes. It uses `sudo` only when Docker must be installed or started, or when your user needs access to it; that adds you to the `docker` group, which grants root-level access to the machine. On macOS, install Docker Desktop first. Node.js 22 and Python 3.12 are needed only for checks outside containers.
 
 On first start, `tools/fetch_models.sh` downloads about 380 MB from [Dijo-404/fdx-face-models](https://huggingface.co/Dijo-404/fdx-face-models) and checks each file against `face-processing/models/MANIFEST.sha256`. Files that already exist are never overwritten. If `./tools/verify_models.sh` reports a mismatch for an older local export, move that file away and run `./start.sh` again.
 
-On Windows, install Docker Desktop with the WSL 2 backend, enable your distribution under **Settings > Resources > WSL integration**, and run the same commands in a WSL 2 terminal. Clone inside the WSL file system rather than under `/mnt/c`.
+On Windows, run `wsl --install` in PowerShell as administrator, restart, and run the commands above in the Ubuntu terminal. Clone inside the WSL file system rather than under `/mnt/c`. Keep an Ubuntu terminal open while using FDX, because WSL stops Docker Engine when its last terminal closes; run `./start.sh` to bring it back. If you prefer Docker Desktop, install it before running the script and enable your distribution under **Settings > Resources > WSL integration**.
 
 Both models are licensed for non-commercial research only. Commercial use requires licenses from InsightFace and Michigan State University, or different models. See [the model licenses](face-processing/models/LICENSE.md).
 

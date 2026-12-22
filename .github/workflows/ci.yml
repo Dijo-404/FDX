@@ -78,18 +78,13 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install cfn-lint
-      - name: Validate Compose configuration with ephemeral credentials
-        run: |
-          POSTGRES_PASSWORD="$(openssl rand -hex 24)" \
-          JWT_SECRET="$(openssl rand -hex 48)" \
-          FDX_SUPER_ADMIN_PASSWORD="Fdx-$(openssl rand -hex 24)" \
-          EMAIL_WEBHOOK_SECRET="$(openssl rand -hex 48)" \
-          docker compose -f compose.local.yml config --quiet
+      - name: Validate Compose configuration with a generated .env
+        run: ./tools/setup_env.sh && docker compose --env-file .env -f compose.local.yml config --quiet
       - run: cfn-lint deploy/aws/platform.yml
       - run: python -m unittest discover -s deploy/aws/tests
       - run: sudo apt-get update && sudo apt-get install -y shellcheck
       - run: git ls-files -z -- '*.sh' | xargs -0 shellcheck
-      - run: bash -n start.sh stop.sh tools/fetch_models.sh
+      - run: bash -n start.sh stop.sh tools/fetch_models.sh tools/setup_env.sh
       - run: sh -n deploy/aws/publish.sh tools/verify_models.sh backend/entrypoint.sh
 
   images:

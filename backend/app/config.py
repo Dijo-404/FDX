@@ -39,7 +39,7 @@ class Settings:
     storage_root: Path = Path(os.getenv("STORAGE_ROOT", str(ROOT / "data" / "storage")))
     s3_bucket: str = os.getenv("S3_BUCKET", "")
     s3_region: str = os.getenv("AWS_REGION", "ap-south-1")
-    email_provider: str = os.getenv("EMAIL_PROVIDER", "outbox")
+    email_provider: str = os.getenv("EMAIL_PROVIDER") or ("resend" if os.getenv("RESEND_API_KEY") else "outbox")
     email_from: str = os.getenv("EMAIL_FROM", "FDX <noreply@fdx.local>")
     resend_api_key: str = os.getenv("RESEND_API_KEY", "")
     super_admin_email: str = os.getenv("FDX_SUPER_ADMIN_EMAIL", "superadmin@fdx.io")

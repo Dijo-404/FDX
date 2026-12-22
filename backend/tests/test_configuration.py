@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 from dataclasses import replace
 
 import httpx
@@ -51,6 +54,21 @@ def test_invalid_configuration_fails_before_services_start(changes, expected):
 def test_production_rejects_incomplete_configuration(production_settings, changes, expected):
     with pytest.raises(ValueError, match=expected):
         replace(production_settings, **changes)
+
+
+@pytest.mark.parametrize(
+    "provider, key, expected",
+    [("", "", "outbox"), ("", "re_test", "resend"), ("outbox", "re_test", "outbox")],
+)
+def test_resend_key_enables_email_unless_a_provider_is_chosen(provider, key, expected):
+    result = subprocess.run(
+        [sys.executable, "-c", "from app.config import settings; print(settings.email_provider)"],
+        env={**os.environ, "EMAIL_PROVIDER": provider, "RESEND_API_KEY": key},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == expected
 
 
 def test_production_accepts_configured_email_and_storage(production_settings):

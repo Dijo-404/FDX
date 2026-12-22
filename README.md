@@ -142,9 +142,11 @@ On Windows, install Docker Desktop with the WSL 2 backend and run the same comma
 
 Both models are licensed for non-commercial research only. Commercial use requires licenses from InsightFace and Michigan State University, or different models. See [the model licenses](face-processing/models/LICENSE.md).
 
-The first start creates a private `.env` with randomly generated database, JWT, administrator, webhook, and verification credentials. Open `http://127.0.0.1:8080` and sign in with `FDX_SUPER_ADMIN_EMAIL` and `FDX_SUPER_ADMIN_PASSWORD` from that file. Keep `.env` private. If an existing `.env` predates a newly required setting, add it from `.env.example`; the launcher does not overwrite existing credentials.
+`start.sh` also creates a private `.env` with randomly generated credentials, so no configuration is needed. Open `http://127.0.0.1:8080` and sign in with `FDX_SUPER_ADMIN_EMAIL` and `FDX_SUPER_ADMIN_PASSWORD` from that file. After an update, run `./start.sh` again: it adds any new settings to `.env` and never changes existing values.
 
-Only the web port is published, bound to loopback. API, inference, database, Redis, and Kafka remain on the Docker network. Local email is recorded in the application's outbox; the default does not send external messages.
+To test real email, set `RESEND_API_KEY` in `.env` and run `./start.sh` again. The default test sender delivers only to your own Resend account address. To reach other recipients, set `EMAIL_FROM` to an address on a domain verified in Resend.
+
+Only the web port is published, bound to loopback. API, inference, database, Redis, and Kafka remain on the Docker network. Without a Resend key, email is recorded in the application's outbox and nothing is sent externally.
 
 ```sh
 docker compose --env-file .env -f compose.local.yml ps

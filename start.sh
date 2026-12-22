@@ -4,10 +4,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$repo_root"
 
-if [[ ! -f face-processing/models/detection/retinaface.onnx || ! -f face-processing/models/recognition/adaface.onnx ]]; then
-  echo "FDX model files are missing. Run ./tools/verify_models.sh for details." >&2
-  exit 1
-fi
+./tools/fetch_models.sh
 
 if [[ ! -f .env ]]; then
   if ! command -v openssl >/dev/null 2>&1; then

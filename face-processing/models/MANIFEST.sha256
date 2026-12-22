@@ -1,2 +1,2 @@
-c594643ebe011c2534dd870d4abb0635ec27ce58e50b53f40b8d888a395e575e  face-processing/models/recognition/adaface.onnx
-a607583ad9913b3a54f1b750752ae3f451fe324777df5542921e4b0b8e596a87  face-processing/models/detection/retinaface.onnx
+5c309e1a647af07d3e7bcff0b42690dd0bc98ac2351ba1757a352e58092a2d95  face-processing/models/recognition/adaface.onnx
+654ad685bd297afb5146d0149fea606b093757ed828ab4dbb1616b491a3cd7ac  face-processing/models/detection/retinaface.onnx

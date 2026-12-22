@@ -6,7 +6,7 @@ The default application capacity is one CPU host, scaling to four. A single NAT 
 
 ## Prerequisites
 
-Install AWS CLI v2, Docker, and `jq`; configure your AWS account/region; place both ONNX models at the paths in the root README; and run `./tools/verify_models.sh`. Obtain an ACM certificate in the deployment region and arrange DNS for the public HTTPS origin. SES must permit mail to your intended recipients, and the sender identity must be verified.
+Install AWS CLI v2, Docker, and `jq`; configure your AWS account/region; run `./tools/fetch_models.sh` to download both ONNX models; and run `./tools/verify_models.sh`. Obtain an ACM certificate in the deployment region and arrange DNS for the public HTTPS origin. SES must permit mail to your intended recipients, and the sender identity must be verified.
 
 ```sh
 ./deploy/aws/deploy.sh \

@@ -126,23 +126,19 @@ Defaults use a cosine similarity cutoff of `0.86`, a runner-up margin of `0.10`,
 
 ## Local setup
 
-Install Docker Engine with the Compose plugin, Bash, OpenSSL, and standard GNU shell utilities. The local stack runs PostgreSQL/pgvector, Redis, Kafka, API, worker, inference, and NGINX. Node.js 22 and Python 3.12 are needed for checks outside containers.
-
-Supply the two ONNX artifacts at these exact paths:
-
-```text
-face-processing/models/detection/retinaface.onnx
-face-processing/models/recognition/adaface.onnx
-```
-
-For an existing checkout, rename `retinaface-r50.onnx` to `retinaface.onnx` in the detection directory and `adaface-ir101-ms1mv2.onnx` to `adaface.onnx` in the recognition directory. This changes filenames only; keep the same model bytes and model-version settings.
-
-The model files are not downloaded automatically. They must match the repository manifest and be readable by inference container UID `10001`.
+Install Docker Engine with the Compose plugin, Bash, curl, OpenSSL, and standard GNU shell utilities. Then one command downloads the models, builds the images, and starts PostgreSQL/pgvector, Redis, Kafka, API, worker, inference, and NGINX:
 
 ```sh
-./tools/verify_models.sh
+git clone https://github.com/Dijo-404/FDX.git
+cd FDX
 ./start.sh
 ```
+
+Node.js 22 and Python 3.12 are needed only for checks outside containers.
+
+On first start, `tools/fetch_models.sh` downloads about 380 MB from [Dijo-404/fdx-face-models](https://huggingface.co/Dijo-404/fdx-face-models) and checks each file against `face-processing/models/MANIFEST.sha256`. Files that already exist are never overwritten. If `./tools/verify_models.sh` reports a mismatch for an older local export, move that file away and run `./start.sh` again.
+
+InsightFace releases the RetinaFace weights for non-commercial research only, and the AdaFace weights are subject to the MS1MV2 dataset terms. Obtain suitably licensed models before commercial use.
 
 The first start creates a private `.env` with randomly generated database, JWT, administrator, webhook, and verification credentials. Open `http://127.0.0.1:8080` and sign in with `FDX_SUPER_ADMIN_EMAIL` and `FDX_SUPER_ADMIN_PASSWORD` from that file. Keep `.env` private. If an existing `.env` predates a newly required setting, add it from `.env.example`; the launcher does not overwrite existing credentials.
 
@@ -215,13 +211,13 @@ Install ShellCheck for shell linting and `jq` for deployment tests. `make format
 
 `make test` runs frontend tests, backend tests against an isolated Docker PostgreSQL/pgvector database, and offline deployment-publication regressions. `make check` combines the routine formatting, lint, test, and frontend-build checks. `make audit` checks npm and Python dependencies. CI also validates Compose, lints CloudFormation, checks shell syntax, runs migrations, and builds application container images.
 
-With model artifacts present, run the optional real-model Docker smoke checks:
+Run the optional real-model Docker smoke checks:
 
 ```sh
 make test-ml
 ```
 
-This verifies model checksums, builds the CPU inference image, and checks readiness, normalized 512-dimensional embeddings, and input validation.
+This downloads missing models, verifies their checksums, builds the CPU inference image, and checks readiness, normalized 512-dimensional embeddings, and input validation.
 
 `make test-proxy` runs Docker integration checks for trusted proxy client addresses, HTTPS forwarding, and rejection of spoofed forwarding headers.
 

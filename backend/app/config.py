@@ -69,11 +69,11 @@ class Settings:
     embedder_model_version: str = os.getenv("FDX_EMBEDDER_MODEL_VERSION", "adaface-ir101-ms1mv2-v1")
     detector_model_sha256: str = os.getenv(
         "FDX_DETECTOR_MODEL_SHA256",
-        "a607583ad9913b3a54f1b750752ae3f451fe324777df5542921e4b0b8e596a87",
+        "654ad685bd297afb5146d0149fea606b093757ed828ab4dbb1616b491a3cd7ac",
     )
     embedder_model_sha256: str = os.getenv(
         "FDX_EMBEDDER_MODEL_SHA256",
-        "c594643ebe011c2534dd870d4abb0635ec27ce58e50b53f40b8d888a395e575e",
+        "5c309e1a647af07d3e7bcff0b42690dd0bc98ac2351ba1757a352e58092a2d95",
     )
     email_webhook_secret: str = os.getenv("EMAIL_WEBHOOK_SECRET", "")
 

@@ -3,6 +3,7 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
+./tools/fetch_models.sh
 ./tools/verify_models.sh
 image_tag="fdx-ml:test"
 docker build -f face-processing/service/Dockerfile -t "$image_tag" .
